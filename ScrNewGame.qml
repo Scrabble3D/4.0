@@ -138,7 +138,8 @@ Dialog {
                     }
                     CheckBox {
                         id: cbComputer
-                        text: "Computer"
+                        //: Checkbox at the new game dialog
+                        text: qsTr("Computer")
                         checked: isComputer
                         topPadding: tiName.topPadding
                         leftPadding: 0
@@ -174,7 +175,7 @@ Dialog {
                 }
                 CheckBox {
                     id: cbRandomized
-                    text: "Randomized order"
+                    text: qsTr("Randomized order")
                     focus: false
                     enabled: !GamePlay.isConnected
                 }

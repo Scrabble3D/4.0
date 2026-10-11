@@ -789,7 +789,7 @@ Item {
         property string flagID: "gb"
         property int numberOfJokers: 2
         property int readingDirection: Qt.LeftToRight
-        property string excludedCat: ""
+        property string excludedCat: "2"
         property int numberOfLetters: 7
         property int numberOfRandoms: 0
         property int timeControl: 2
