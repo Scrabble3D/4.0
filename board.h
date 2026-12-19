@@ -25,11 +25,13 @@ class board
 public:
     board();
 
-    void initialize(const QVariantList fieldTypeArray, const bool Is3D);
+    bool initialize(const QVariantList fieldTypeArray, const bool Is3D);
     void initialize(const board* aParentBoard, const int nMove = -1);
     FieldType getFieldtype(const int index);
 
-    void setLetter(Letter &aLetter);
+    bool setLetter(Letter &aLetter);
+    bool isValidPoint(const Point3D point) const;
+    bool isValidIndex(const int index) const;
     Letter getLetter(const int index);//@1..n
     Letter getLetter(const Point3D aWhere); //@x,y,z
     Letter getLetter(const int col, const int row); //@ col/row at m_nActivePos, m_eActivDim

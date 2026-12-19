@@ -142,7 +142,12 @@ Dialog {
             }
         }
     }
-    onAccepted: GamePlay.loadRemoteGame(selectedRow)
+    onAccepted: {
+        if (selectedRow >= 0) {
+            var sourceIndex = sortModel.mapToSource(sortModel.index(selectedRow, 0))
+            GamePlay.loadRemoteGame(sourceIndex.row)
+        }
+    }
 
     /*
     sgRemote.RowCount:=aMsg.Value('NumberOfGames',1)+1;

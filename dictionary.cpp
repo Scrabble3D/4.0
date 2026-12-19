@@ -7,10 +7,7 @@
 
 #include <QThread>
 #include <QtConcurrent>
-
-#if defined(Q_OS_LINUX) && defined(QT_DEBUG)
 #include <QDebug>
-#endif
 
 // TODO: Enable sorting for user-defined dic
 #undef doSort
@@ -18,8 +15,8 @@
 //TODO: dicitionary: DAWG / Aho–Corasick algorithm
 
 dictionary::dictionary(QObject* parent)
+    : QObject(parent)
 {
-    Q_UNUSED(parent);
 }
 
 void dictionary::doClear()
@@ -169,6 +166,14 @@ void dictionary::doLoad(QString fileName, QString categories)
             aCatInfo.name = QObject::tr("Standard");
             aCatInfo.enabled = true;
             m_CategoryNames.insert(0, aCatInfo);
+        }
+        for (int i = m_Words.count() - 1; i >= 0; i--) {
+            const int category = m_Words[i].category;
+            if (category < 0 || category >= m_CategoryNames.count()) {
+                qWarning() << "Ignoring dictionary entry with invalid category"
+                           << m_Words[i].word << category;
+                m_Words.remove(i);
+            }
         }
         QStringList cat = categories.split(",");
         for (int i = 0; i < cat.count(); i++)

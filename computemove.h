@@ -22,7 +22,7 @@ public:
              rackmodel* aRack,
              dictionary* aDictionary);
     void markLettersForExchange(rackmodel* aRack);
-    sharedMove result(int index) { return m_pMoves[index]; }
+    sharedMove result(int index) { return (index >= 0 && index < m_pMoves.count()) ? m_pMoves[index] : sharedMove(); }
     void clear();
 
 signals:
@@ -34,9 +34,9 @@ private slots:
     void threadFinished();
 
 private:
-    int m_nTotal;    // total number of operations / threads
-    int m_nDone;     // number of threads done
-    int m_nProgress; // percentage done (done/total)
+    int m_nTotal = 0;    // total number of operations / threads
+    int m_nDone = 0;     // number of threads done
+    int m_nProgress = 0; // percentage done (done/total)
 
     QList<sharedMove> m_pMoves;
 #ifdef threaded

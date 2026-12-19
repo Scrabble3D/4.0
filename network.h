@@ -96,5 +96,6 @@ private:
 
     QByteArray m_aData;
     bool m_bIsConnected;
+    bool m_bIsAuthenticated = false;
 };
 

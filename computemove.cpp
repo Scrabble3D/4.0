@@ -8,12 +8,13 @@
 
 #ifdef threaded
 computemove::computemove(QObject* parent)
-    : m_pMutex()
+    : QObject(parent),
+      m_pMutex()
 #else
 computemove::computemove(QObject* parent)
+    : QObject(parent)
 #endif
 {
-    Q_UNUSED(parent);
 }
 
 //sort possible moves by their value

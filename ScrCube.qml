@@ -18,7 +18,7 @@ Item {
     View3D {
         id: view
         anchors.fill: parent
-        camera: camera
+        camera: pcCamera
 
         environment: SceneEnvironment {
             id: seEnvironment

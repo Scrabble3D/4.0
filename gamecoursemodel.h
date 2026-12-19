@@ -40,13 +40,13 @@ public:
     void addBonus(int player, int value);
     int getScore(const int nPlayer);
     int timeTotalPerPlayer(const uint nPlayer);
-    int timePerMove(const int nMove) { if (nMove < m_pData.count()) return m_pData[nMove].time; else return 0; }
+    int timePerMove(const int nMove) { if (nMove >= 0 && nMove < m_pData.count()) return m_pData[nMove].time; else return 0; }
     void getWinner(QList<int> &result);
     void clear();
-    void zerototal(const uint nPlayer) { m_Total[nPlayer] = 0; }
-    QList<Letter> getRack(const int nMove) { return m_pData[nMove].rack; }
-    int getBonus(const int nMove) { if (nMove < m_pData.count()) return m_pData[nMove].bonus; else return 0; }
-    int getBonusWho(const int nMove) { if (nMove < m_pData.count()) return m_pData[nMove].bonuswho; else return -1; }
+    void zerototal(const uint nPlayer) { if (nPlayer < static_cast<uint>(MaxPlayers)) m_Total[nPlayer] = 0; }
+    QList<Letter> getRack(const int nMove) { return (nMove >= 0 && nMove < m_pData.count()) ? m_pData[nMove].rack : QList<Letter>(); }
+    int getBonus(const int nMove) { if (nMove >= 0 && nMove < m_pData.count()) return m_pData[nMove].bonus; else return 0; }
+    int getBonusWho(const int nMove) { if (nMove >= 0 && nMove < m_pData.count()) return m_pData[nMove].bonuswho; else return -1; }
 
 signals:
     void onSelectedMoveChanged(int nMove);

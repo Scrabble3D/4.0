@@ -5,6 +5,8 @@ gamecoursemodel::gamecoursemodel(QObject *parent)
     : QAbstractTableModel(parent),
       m_pData(0)
 {
+    for (int i = 0; i < MaxPlayers; i++)
+        m_Total[i] = 0;
 }
 
 QVariant gamecoursemodel::data(const QModelIndex &index, int role) const
@@ -135,6 +137,11 @@ void gamecoursemodel::addMove(QString PlacedWord,
                               int moveTime,
                               QList<Letter> rack)
 {
+    if (Who >= MaxPlayers) {
+        qWarning() << "Player index out of bounds in addMove()" << Who;
+        return;
+    }
+
     ModelData aData;
     aData.placedWord = PlacedWord;
     aData.connectedWords = ConnectedWords;
@@ -156,6 +163,9 @@ void gamecoursemodel::addMove(QString PlacedWord,
 
 void gamecoursemodel::clearLastMove()
 {
+    if (m_pData.isEmpty())
+        return;
+
     beginResetModel();
 
     const int nLastMove = m_pData.count() - 1;
@@ -171,6 +181,11 @@ void gamecoursemodel::clearLastMove()
 
 void gamecoursemodel::addBonus(int player, int value)
 {
+    if (m_pData.isEmpty() || player < 0 || player >= MaxPlayers) {
+        qWarning() << "Invalid bonus in addBonus()" << player << value;
+        return;
+    }
+
     beginResetModel();
     const int nLastMove = m_pData.count() - 1;
     m_pData[nLastMove].bonuswho = player;
@@ -181,6 +196,8 @@ void gamecoursemodel::addBonus(int player, int value)
 
 int gamecoursemodel::getScore(const int nPlayer)
 {
+    if (nPlayer < 0 || nPlayer >= MaxPlayers)
+        return 0;
     return m_Total[nPlayer];
 }
 
@@ -217,12 +234,6 @@ void gamecoursemodel::getWinner(QList<int> &result)
     if (lWinner.count()>0)
         result.append(lWinner[0].player);
 
-    //TODO: gamecourse: getWinner draw?
-    if (lWinner.count()>1) {
-        int i=1;
-        while ((lWinner[i].value == lWinner[0].value) && (i<MaxPlayers)) {
-            result.append(lWinner[i].player);
-            i++;
-        }
-    }
+    for (int i = 1; i < lWinner.count() && lWinner[i].value == lWinner[0].value; i++)
+        result.append(lWinner[i].player);
 }

@@ -3,7 +3,7 @@
 board::board()
 {
     //initialize with 2D Classic distribution
-    const int ft[255] =
+    const int ft[] =
     {6,1,1,2,1,1,1,6,1,1,1,2,1,1,6,
      1,5,1,1,1,3,1,1,1,3,1,1,1,5,1,
      1,1,5,1,1,1,2,1,2,1,1,1,5,1,1,
@@ -31,18 +31,32 @@ board::board()
     m_eActiveDimension = dmAbscissa;
 }
 
-void board::initialize(const QVariantList fieldTypeArray, const bool Is3D)
+bool board::initialize(const QVariantList fieldTypeArray, const bool Is3D)
 {
+    const int fieldCount = fieldTypeArray.count();
+    const int boardSize = Is3D ? static_cast<int>(round(cbrt(fieldCount)))
+                               : static_cast<int>(round(sqrt(fieldCount)));
+    const qint64 expectedFieldCount = Is3D
+        ? static_cast<qint64>(boardSize) * boardSize * boardSize
+        : static_cast<qint64>(boardSize) * boardSize;
+    if (boardSize <= 0 || expectedFieldCount != fieldCount) {
+        qWarning() << "Invalid board field count" << fieldCount << (Is3D ? "3D" : "2D");
+        return false;
+    }
+    for (const QVariant &value : fieldTypeArray) {
+        bool ok = false;
+        const int fieldType = value.toInt(&ok);
+        if (!ok || fieldType < ftStart || fieldType > ftQuadWord) {
+            qWarning() << "Invalid board field type" << value;
+            return false;
+        }
+    }
+
     m_eActiveDimension = dmAbscissa;
     m_nActivePosition = 0;
-
-    m_nFieldSize = fieldTypeArray.count();
+    m_nFieldSize = fieldCount;
+    m_nBoardSize = boardSize;
     m_bIs3D = Is3D;
-    if (m_bIs3D)
-        m_nBoardSize = round(cbrt(m_nFieldSize));
-    else
-        m_nBoardSize = round(sqrt(m_nFieldSize));
-    //m_ActivePosition = round(m_BoardSize / 2);
     //clear
     m_Fieldtypes.clear();
     m_Letters.clear();
@@ -50,10 +64,14 @@ void board::initialize(const QVariantList fieldTypeArray, const bool Is3D)
        m_Fieldtypes.append( static_cast<FieldType>(fieldTypeArray[i].toInt()) );
        m_Letters.append(EmptyLetter);
     }
+    return true;
 }
 
 void board::initialize(const board *aParentBoard, const int nMove)
 {
+    if (aParentBoard == nullptr)
+        return;
+
     m_nBoardSize = aParentBoard->m_nBoardSize;
     m_nFieldSize = aParentBoard->m_nFieldSize;
     m_Letters.clear();
@@ -71,7 +89,7 @@ void board::initialize(const board *aParentBoard, const int nMove)
 
 FieldType board::getFieldtype(const int index)
 {
-    if (index < m_Fieldtypes.count())
+    if (index >= 0 && index < m_Fieldtypes.count())
         return m_Fieldtypes[index];
     else {
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
@@ -81,15 +99,37 @@ FieldType board::getFieldtype(const int index)
     }
 }
 
-void board::setLetter(Letter &aLetter)
+bool board::isValidIndex(const int index) const
 {
-    aLetter.Where = pointToWhere(aLetter.Point);
-    m_Letters[aLetter.Where] = aLetter;
+    return index >= 0 && index < m_Letters.count();
+}
+
+bool board::isValidPoint(const Point3D point) const
+{
+    if (m_nBoardSize <= 0 || point.x() < 0 || point.y() < 0 || point.z() < 0)
+        return false;
+    if (point.x() >= m_nBoardSize || point.y() >= m_nBoardSize)
+        return false;
+    return m_bIs3D ? point.z() < m_nBoardSize : point.z() == 0;
+}
+
+bool board::setLetter(Letter &aLetter)
+{
+    if (!isValidPoint(aLetter.Point))
+        return false;
+
+    const int where = pointToWhere(aLetter.Point);
+    if (!isValidIndex(where))
+        return false;
+
+    aLetter.Where = static_cast<unsigned int>(where);
+    m_Letters[where] = aLetter;
+    return true;
 }
 
 Letter board::getLetter(const int index)
 {
-    if (index < m_Letters.count())
+    if (index >= 0 && index < m_Letters.count())
         return m_Letters[index];
     else {
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
@@ -101,6 +141,8 @@ Letter board::getLetter(const int index)
 
 Letter board::getLetter(const Point3D aWhere)
 {
+    if (!isValidPoint(aWhere))
+        return EmptyLetter;
     return getLetter(pointToWhere(aWhere));
 }
 
@@ -112,14 +154,14 @@ Letter board::getLetter(const int col, const int row)
 
 void board::placeLetters()
 {
-    for (int i=0; i < m_nFieldSize; i++)
+    for (int i=0; i < m_Letters.count(); i++)
       if (m_Letters[i].State == LetterState::lsBoard)
           m_Letters[i].State = LetterState::lsPlaced;
 }
 
 void board::removeLetter(const int aLetterIndex)
 {
-    if ( aLetterIndex < m_Letters.count() )
+    if (aLetterIndex >= 0 && aLetterIndex < m_Letters.count())
         m_Letters[aLetterIndex] = EmptyLetter;
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
     else
@@ -288,7 +330,7 @@ QString board::getWordsAt(const int index)
 
 void board::setJokerLetter(const int aLetterIndex, const QString aWhat)
 {
-    if ( aLetterIndex < m_Letters.count() )
+    if (aLetterIndex >= 0 && aLetterIndex < m_Letters.count())
         m_Letters[aLetterIndex].What = aWhat;
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
     else

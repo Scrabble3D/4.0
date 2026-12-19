@@ -2,6 +2,9 @@
 
 #include <QDateTime>
 
+#include <cmath>
+#include <limits>
+
 remoteGamesModel::remoteGamesModel(QObject *parent)
     : QAbstractTableModel(parent),
     m_RemoteGames(0)
@@ -10,7 +13,7 @@ remoteGamesModel::remoteGamesModel(QObject *parent)
 
 QVariant remoteGamesModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_RemoteGames.count())
         return QVariant();
     gameInfo aGame = m_RemoteGames.at(index.row());
 
@@ -70,11 +73,16 @@ QHash<int, QByteArray> remoteGamesModel::roleNames() const
 
 QString fromTDateTime(const double tDateTime)
 {
-    const double since01Jan1970 = 25569.16666; //TDateTime starts at December 30, 1899
-    const int secPerDay = 24*60*60;
-    int time_t = (int) ((tDateTime - since01Jan1970) * secPerDay);
-    //depreacted: const QDateTime datetime = QDateTime::fromSecsSinceEpoch(time_t, Qt::LocalTime);
-    const QDateTime datetime = QDateTime::currentDateTime().fromSecsSinceEpoch(time_t);
+    const long double since01Jan1970 = 25569.16666L; // TDateTime starts at December 30, 1899
+    const long double secPerDay = 24.0L * 60.0L * 60.0L;
+    const long double seconds = (static_cast<long double>(tDateTime) - since01Jan1970) * secPerDay;
+    if (!std::isfinite(seconds) ||
+        seconds <= static_cast<long double>(std::numeric_limits<qint64>::min()) ||
+        seconds >= static_cast<long double>(std::numeric_limits<qint64>::max()))
+        return QString();
+
+    const qint64 timeSinceEpoch = static_cast<qint64>(seconds);
+    const QDateTime datetime = QDateTime::fromSecsSinceEpoch(timeSinceEpoch);
     QLocale loc;
     return datetime.toString(loc.dateTimeFormat(QLocale::ShortFormat));
 }
@@ -85,11 +93,17 @@ bool sortByLastAccess(remoteGamesModel::gameInfo &p1, remoteGamesModel::gameInfo
 
 void remoteGamesModel::setRemoteGames(const QVariantMap games, const QString sOwnName)
 {
-    gameInfo aGame;
     beginResetModel();
     m_RemoteGames.clear();
     int nRows = games["NumberOfGames"].toInt();
+    if (nRows < 0 || nRows > games.count()) {
+        qWarning() << "Invalid remote game count" << nRows;
+        endResetModel();
+        return;
+    }
+
     for (int i = 0; i < nRows; i++) {
+        gameInfo aGame{};
         QString sPrefix = "Game" + QString::number(i);
         aGame.created = fromTDateTime(games[sPrefix + ".Date"].toDouble());
         aGame.lastaccess = fromTDateTime(games[sPrefix + ".LastAccess"].toDouble());
@@ -108,7 +122,8 @@ void remoteGamesModel::setRemoteGames(const QVariantMap games, const QString sOw
         qDebug() << sOwnName;
 #endif
 */
-        aGame.isOwnMove = aSequence[aGame.moves % aSequence.count()] == sOwnName;
+        aGame.isOwnMove = !aSequence.isEmpty() && aGame.moves >= 0 &&
+                          aSequence[aGame.moves % aSequence.count()] == sOwnName;
         aGame.hasEnded = games[sPrefix + ".GameEnd"].toBool();
         /*
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)

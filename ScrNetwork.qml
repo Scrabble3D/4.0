@@ -274,11 +274,11 @@ Dialog {
         var configData = {}
         configData = GamePlay.loadConfig("")
 
-        name.text = configData["nw_name"]
-        password.text = configData["nw_pass"]
-        email.text = configData["nw_mail"]
-        countryBox.currentIndex = configData["nw_country"]
-        city.text = configData["nw_city"]
+        name.text = configData["nw_name"] !== undefined ? configData["nw_name"] : ""
+        password.text = ""
+        email.text = configData["nw_mail"] !== undefined ? configData["nw_mail"] : ""
+        countryBox.currentIndex = configData["nw_country"] !== undefined ? configData["nw_country"] : 0
+        city.text = configData["nw_city"] !== undefined ? configData["nw_city"] : ""
         network.focus = true
     }
 
@@ -366,7 +366,7 @@ Dialog {
 
         var configData = {}
         configData["nw_name"] = name.text
-        configData["nw_pass"] = password.text
+        configData["nw_pass"] = ""
         configData["nw_mail"] = email.text
         configData["nw_country"] = countryBox.currentIndex
         configData["nw_city"] = city.text

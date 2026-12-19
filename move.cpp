@@ -22,7 +22,7 @@ bool move::addLetter(Letter aLetter, const bool doCheck)
 
 Letter move::getLetter(int index) const
 {
-    if (index < m_PlacedLetters.count())
+    if (index >= 0 && index < m_PlacedLetters.count())
         return m_PlacedLetters[index];
     else
         return EmptyLetter;
@@ -412,7 +412,7 @@ QString move::getResults(const Dimension eDimension, const Point3D nStart)
               case ftDoubleWord: aWordBonus *= 2; break;
               case ftTripleWord: aWordBonus *= 3; break;
               case ftQuadWord: aWordBonus *= 4; break;
-              case ftPiece: qFatal("Field is occupied"); break;
+              case ftPiece: break;
             }
             aValue += m_pBoard->getLetter(z).Value * aLetterBonus;
          }
