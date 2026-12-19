@@ -2020,7 +2020,7 @@ Item {
         property string dicFile: "slovak.dic"
         property string flagID: "sk"
         property int numberOfJokers: 2
-        property int eeadingDirection: Qt.LeftToRight
+        property int readingDirection: Qt.LeftToRight
         property string excludedCat: ""
         property int numberOfLetters: 7
         property int numberOfRandoms: 0

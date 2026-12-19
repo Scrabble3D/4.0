@@ -275,7 +275,7 @@ Dialog {
         configData = GamePlay.loadConfig("")
 
         name.text = configData["nw_name"]
-        password.text = configData["nw_pass"]
+        password.text = ""
         email.text = configData["nw_mail"]
         countryBox.currentIndex = configData["nw_country"]
         city.text = configData["nw_city"]
@@ -366,7 +366,7 @@ Dialog {
 
         var configData = {}
         configData["nw_name"] = name.text
-        configData["nw_pass"] = password.text
+        configData["nw_pass"] = ""
         configData["nw_mail"] = email.text
         configData["nw_country"] = countryBox.currentIndex
         configData["nw_city"] = city.text

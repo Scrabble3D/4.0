@@ -1,9 +1,14 @@
 #include "network.h"
 #include "version.h"
 
+namespace {
+constexpr int MaxNetworkBufferSize = 1024 * 1024;
+}
+
 network::network(QObject* parent, const QString name, const QString password, const QString email,
                  const QString country, const QString city, const QString lang)
-    : m_pParent(parent),
+    : QTcpSocket(parent),
+      m_pParent(parent),
       m_sName(name),
       m_sPassword(password),
       m_sEmail(email),
@@ -13,6 +18,10 @@ network::network(QObject* parent, const QString name, const QString password, co
       m_bIsConnected(false)
 {
     this->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+    QObject::connect(this, &QAbstractSocket::disconnected, this, [this]() {
+        m_bIsConnected = false;
+        m_bIsAuthenticated = false;
+    });
 }
 
 void network::connect(const QString sHostname, const uint iPort)
@@ -75,6 +84,7 @@ void network::doConnected()
     lData.append("Release=" + version::current() + "_" + sOS); //v3.1 uses underscore to separate platform
 
     doSend(nwConnect, m_sName, lData.join("\a"));
+    m_sPassword.clear();
 }
 
 void network::doReadyRead()
@@ -84,6 +94,12 @@ void network::doReadyRead()
 
     QVariantMap aLastMessage;
     m_aData += this->readAll();
+    if (m_aData.size() > MaxNetworkBufferSize) {
+        m_aData.clear();
+        emit onDisconnect(tr("Network message too large."));
+        disconnectFromHost();
+        return;
+    }
 
     if (!m_aData.endsWith("\n"))
         return;
@@ -94,27 +110,36 @@ void network::doReadyRead()
         QList lData( m_aData.first(z).split(0x0007) ); // "\a"
         m_aData.remove(0, z + 2);
 
-        QStringList aLine;
         aLastMessage.clear();
         for (int i=0; i<lData.count(); i++) {
-            aLine.clear();
-            aLine << static_cast<QString>(lData.at(i)).split("=");
-            if (aLine.isEmpty() || aLine[0].isEmpty() || (aLine[0] == "\r\n"))
+            const QString field = static_cast<QString>(lData.at(i));
+            const int separator = field.indexOf('=');
+            if (field.isEmpty() || separator == 0 || field == "\r\n")
                 continue;
-            if (aLine.count() != 2) {
+            if (separator < 0) {
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
-                qWarning() << "Cannot parse line" << aLine << ": " << lData.at(i) << ": " << m_aData;
+                qWarning() << "Cannot parse field" << field;
 #endif
                 break;
             }
-            aLastMessage[aLine[0]] = aLine[1];
+            aLastMessage[field.left(separator)] = field.mid(separator + 1);
         }
 
         //execute action
         auto metaEnum = QMetaEnum::fromType<MessageType>();
-        switch (metaEnum.keyToValue(aLastMessage["MessageType"].toString().toStdString().c_str())) {
+        const int messageType = metaEnum.keyToValue(aLastMessage["MessageType"].toString().toStdString().c_str());
+        if (!m_bIsAuthenticated && messageType != nwLogin && messageType != nwDisconnect) {
+            z = m_aData.indexOf("\r\n");
+            continue;
+        }
+
+        switch (messageType) {
         //a player/me has connected -> gameplay::doNetworkLogin
-        case nwLogin: emit onLogin(aLastMessage); break;
+        case nwLogin:
+            if (aLastMessage["Sender"].toString() == m_sName)
+                m_bIsAuthenticated = true;
+            emit onLogin(aLastMessage);
+            break;
         //a player/me has disconnected -> gameplay::doNetworkDisconnect
         case nwLogout: emit onLogout(aLastMessage["Sender"].toString()); break;
         //server denies connection, eg. wrong password or too many connections

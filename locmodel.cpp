@@ -8,13 +8,16 @@
 #include <QTranslator>
 
 locList::locList(QObject *parent)
+    : QAbstractListModel(parent)
 {
-    m_pTranslator = new QTranslator(parent);
+    m_pTranslator = new QTranslator(this);
 }
 
 QVariant locList::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid())
+        return QVariant();
+    if (index.row() < 0 || index.row() >= m_LocFiles.count())
         return QVariant();
 
     locListData aData = m_LocFiles[index.row()];

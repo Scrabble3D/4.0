@@ -6,14 +6,16 @@
 #include <QSettings>
 
 dictionarymodel::dictionarymodel(QObject *parent)
+    : QAbstractListModel(parent)
 {
-    Q_UNUSED(parent);
 }
 
 QVariant dictionarymodel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid())
         return QVariant(" ");
+    if (index.row() < 0 || index.row() >= m_Dictionaries.count())
+        return QVariant();
 
     dicListData aData = m_Dictionaries[index.row()];
     switch (role) {
@@ -63,6 +65,8 @@ void dictionarymodel::deleteDic(const QString fileName)
         const int nIndex = indexOf(fileName);
 
         emit onMessage( tr("Dictionary %1 successfully deleted.").arg(fileName));
+        if (nIndex < 0)
+            return;
 
         //clear info
         dicListData *aData = &m_Dictionaries[nIndex];

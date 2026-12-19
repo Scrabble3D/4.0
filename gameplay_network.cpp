@@ -2,9 +2,25 @@
 
 #include <QMessageBox>
 #include <QCheckBox>
+#include <QSet>
 
 void GamePlay::connect(QString name, QString password, QString email, QString country, QString city)
 {
+    const auto hasProtocolSeparator = [](const QString &value) {
+        return value.contains(QLatin1Char('\a')) || value.contains(QLatin1Char('\r')) ||
+               value.contains(QLatin1Char('\n'));
+    };
+    if (name.isEmpty() || hasProtocolSeparator(name) || hasProtocolSeparator(password) ||
+        hasProtocolSeparator(email) || hasProtocolSeparator(country) || hasProtocolSeparator(city)) {
+        addMessage(tr("Invalid login information."));
+        return;
+    }
+    if (m_pNetwork != nullptr) {
+        disconnect();
+        if (m_pNetwork != nullptr)
+            return; // The user cancelled the logout confirmation.
+    }
+
     addMessage(tr("Connecting to game server..."));
 
     m_pNetwork = new network(this, name, password, email, country, city, m_pLocListModel->currentLang());
@@ -71,13 +87,19 @@ void GamePlay::connect(QString name, QString password, QString email, QString co
 
     m_bIsRunning = false; // cancel running game
     emit isRunningChanged();
-    m_bIsConnected = true;
+    m_bIsConnected = false;
     emit connectedChanged();
 }
 
 void GamePlay::disconnect()
 {
-    if (m_pNetwork->isConnected()) //do not ask if connection has failed
+    if (m_pNetwork == nullptr) {
+        m_bIsConnected = false;
+        emit connectedChanged();
+        return;
+    }
+
+    if (m_bIsConnected && m_pNetwork->isConnected()) //do not ask if connection has failed
     {
         QSettings settings(config::ini(), QSettings::IniFormat);
 
@@ -110,13 +132,16 @@ void GamePlay::disconnect()
     emit connectedChanged();
 
     m_PlayersTreeModel->clearAll();
+    m_pNetwork->disconnect();
     m_pNetwork->deleteLater();
+    m_pNetwork = nullptr;
 }
 
 void GamePlay::doDisconnect()
 {
     addMessage(tr("You were disconnected"));
-    if (m_bIsConnected) //signal is sent on manual disconnect but also by the server
+    m_bIsConnected = false;
+    if (m_pNetwork != nullptr)
         disconnect();
 }
 
@@ -134,6 +159,12 @@ void GamePlay::doNetworkDisconnect(QString aMsg)
         addMessage("Wrong username or password");
     else if (aMsg == "Error_Accounts")
         addMessage("Too many accounts");
+    else
+        addMessage(aMsg);
+
+    m_bIsConnected = false;
+    if (m_pNetwork != nullptr)
+        disconnect();
 }
 
 void GamePlay::doNetworkInvite(QVariantMap aMsg)
@@ -316,6 +347,11 @@ void GamePlay::doNetworkChallengeResult(QVariantMap aMsg)
 
 void GamePlay::doNetworkNextPlayer(QVariantMap aMsg)
 {
+    if (m_pMoves.isEmpty() || m_pNetwork == nullptr) {
+        addMessage(tr("Invalid network move."));
+        return;
+    }
+
     // end challenge if the next move is faster than the objection period
     // and start a new poll if !isLoading and !wcChallenge
     endChallenge();
@@ -325,29 +361,76 @@ void GamePlay::doNetworkNextPlayer(QVariantMap aMsg)
     // place letters if isLoading or not local player
     if ((aMsg["Sender"] != m_pNetwork->localPlayerName()) ||
         aMsg["IsLoading"].toBool()) {
-        QStringList sLetter;
-        Letter aLetter;
+        const int rackSize = m_pRackModel->rackSize();
         const int nLetters = aMsg["lettercount"].toInt();
+        const int exchangeCount = aMsg["exchangecount"].toInt();
+        if (nLetters < 0 || nLetters > rackSize ||
+            (nLetters == 0 && (exchangeCount < 0 || exchangeCount > rackSize))) {
+            addMessage(tr("Invalid network move."));
+            return;
+        }
+
         if (nLetters > 0) {
+            QList<Letter> letters;
+            QSet<int> targetFields;
+            QSet<unsigned int> rackPositions;
             for (int i = 0; i < nLetters; i++) {
-                sLetter = aMsg["letter"+QString::number(i)].toString().split(",");
-                if (sLetter.count() == 12) { //Letter::length()
-                    aLetter.fromString(sLetter);
-                    // dropLetter()
-                    m_pBoard->setLetter(aLetter);
-                    m_pBoardModel->updateSquare(aLetter.Point);
-                    if (m_pBoard->is3D()) cubeModel()->updateSquare(aLetter.Point);
-                    m_pRackModel->placeLetter(aLetter.RackPos);
-                    m_pMoves.last()->addLetter(aLetter);
+                const QStringList sLetter = aMsg["letter"+QString::number(i)].toString().split(",");
+                Letter aLetter;
+                if (!aLetter.fromString(sLetter) || aLetter.What.isEmpty() ||
+                    aLetter.What == QString(QChar::Null) || !m_pBoard->isValidPoint(aLetter.Point) ||
+                    aLetter.RackPos >= static_cast<unsigned int>(rackSize)) {
+                    addMessage(tr("Invalid network move."));
+                    return;
                 }
-#if defined(Q_OS_LINUX) && defined(QT_DEBUG)
-                else
-                    qWarning() << "Incorrent number of data points " << sLetter;
-#endif
+                Letter rackLetter = m_pRackModel->getLetter(static_cast<int>(aLetter.RackPos));
+                if (rackLetter.IsEmpty() || rackLetter.Value != aLetter.Value ||
+                    rackLetter.IsJoker != aLetter.IsJoker || rackLetter.IsRandom != aLetter.IsRandom ||
+                    (!rackLetter.IsJoker && rackLetter.What != aLetter.What)) {
+                    addMessage(tr("Invalid network move."));
+                    return;
+                }
+                aLetter.State = LetterState::lsBoard;
+                aLetter.When = m_nCurrentMove;
+                aLetter.Who = m_nCurrentPlayer;
+
+                const int targetField = m_pBoard->pointToWhere(aLetter.Point);
+                if (!m_pBoard->isValidIndex(targetField) || targetFields.contains(targetField) ||
+                    rackPositions.contains(aLetter.RackPos) ||
+                    !m_pBoard->getLetter(aLetter.Point).IsEmpty()) {
+                    addMessage(tr("Invalid network move."));
+                    return;
+                }
+                targetFields.insert(targetField);
+                rackPositions.insert(aLetter.RackPos);
+                letters.append(aLetter);
             }
-        } else //nLetters == 0
-            for (int i = 0; i < aMsg["exchangecount"].toInt(); i++)
-                exchangeLetter(aMsg["letter"+QString::number(i)].toInt());
+
+            for (Letter aLetter : letters) {
+                if (!m_pBoard->setLetter(aLetter) ||
+                    !m_pRackModel->placeLetter(static_cast<int>(aLetter.RackPos))) {
+                    addMessage(tr("Invalid network move."));
+                    return;
+                }
+                m_pBoardModel->updateSquare(aLetter.Point);
+                if (m_pBoard->is3D()) cubeModel()->updateSquare(aLetter.Point);
+                m_pMoves.last()->addLetter(aLetter);
+            }
+        } else {
+            QList<int> exchangeIndices;
+            QSet<int> uniqueIndices;
+            for (int i = 0; i < exchangeCount; i++) {
+                const int rackIndex = aMsg["letter"+QString::number(i)].toInt();
+                if (rackIndex < 0 || rackIndex >= rackSize || uniqueIndices.contains(rackIndex)) {
+                    addMessage(tr("Invalid network move."));
+                    return;
+                }
+                uniqueIndices.insert(rackIndex);
+                exchangeIndices.append(rackIndex);
+            }
+            for (const int rackIndex : exchangeIndices)
+                exchangeLetter(static_cast<unsigned int>(rackIndex));
+        }
 
         if (m_pRackModel->rackSize() == m_pMoves.last()->letterCount())
             m_pMoves.last()->setBonus( m_nScrabbleBonus, true );
@@ -367,6 +450,9 @@ void GamePlay::doNetworkNextPlayer(QVariantMap aMsg)
 
 void GamePlay::doNetworkRemoteGames(QVariantMap aMsg)
 {
+    if (m_pNetwork == nullptr)
+        return;
+
     m_RemoteGamesModel->setRemoteGames(aMsg, m_pNetwork->localPlayerName());
     emit showRemoteGames();
 }
@@ -380,23 +466,41 @@ void GamePlay::doNetworkGameResult(int oldRating, int newRating)
 
 void GamePlay::startPoll(GamePlay::PollType pollType)
 {
+    if (m_pNetwork == nullptr)
+        return;
+
     //TODO: gameplay/network: suspend game, stop clock, exclude kibitzes
     //init
+    const QString group = m_PlayersTreeModel->groupData(m_pNetwork->localPlayerName());
+    const QStringList players = group.isEmpty() ? QStringList() : group.split(",");
     m_ePoll = pollType;
     m_lAnswer.clear();
+    if (players.isEmpty()) {
+        m_ePoll = ptNone;
+        emit showPoll(false);
+        return;
+    }
+
     emit showPoll(true);
     QVariantList answers;
-    for (int i=0; i<m_PlayersTreeModel->groupData(m_pNetwork->localPlayerName()).length(); i++)
+    for (int i = 0; i < players.count(); i++)
         answers.append(0);
     emit answerChanged(answers);
 }
 
 void GamePlay::doNetworkAnswer(QVariantMap aMsg)
 {
-    // append answer
-    m_lAnswer[aMsg["Sender"].toString()] = aMsg["Answer"].toString();
+    if (m_pNetwork == nullptr)
+        return;
 
-    const QStringList players = m_PlayersTreeModel->groupData(m_pNetwork->localPlayerName()).split(",");
+    const QString group = m_PlayersTreeModel->groupData(m_pNetwork->localPlayerName());
+    const QStringList players = group.isEmpty() ? QStringList() : group.split(",");
+    const QString sender = aMsg["Sender"].toString();
+    if (players.isEmpty() || !players.contains(sender))
+        return;
+
+    // append answer
+    m_lAnswer[sender] = aMsg["Answer"].toString();
 
     // feedback
     QVariantList lAnswers;
@@ -526,19 +630,22 @@ void GamePlay::chat(QString aMessage)
 
 void GamePlay::doNetworkError(QAbstractSocket::SocketError socketError)
 {
+    if (m_pNetwork == nullptr)
+        return;
+
     switch (socketError) {
     case QAbstractSocket::RemoteHostClosedError:
         addMessage(tr("The server has closed the connection.")); break;
     case QAbstractSocket::HostNotFoundError:
         addMessage(tr("The host was not found.")); break;
     case QAbstractSocket::ConnectionRefusedError:
-        addMessage(tr("The connection was refused by the sever.")); break;
+        addMessage(tr("The connection was refused by the server.")); break;
     default:
         addMessage(tr("The following error occurred: %1.").arg(m_pNetwork->errorString()));
     }
 
-    if (m_bIsConnected) //signal is sent on manual disconnect but also by the server
-        disconnect();
+    m_bIsConnected = false;
+    disconnect();
 }
 
 void GamePlay::doNetworkInfo(QVariantMap aMsg)
@@ -597,9 +704,17 @@ void GamePlay::doNetworkInfo(QVariantMap aMsg)
 
 void GamePlay::doNetworkLogin(QVariantMap aMsg)
 {
-    clientInfo aPlayer;
-    int nPlayer = aMsg["Count"].toInt(0);
+    if (m_pNetwork == nullptr)
+        return;
+
+    const int nPlayer = aMsg["Count"].toInt();
+    if (nPlayer < 0 || nPlayer > aMsg.count()) {
+        addMessage(tr("Invalid network login."));
+        return;
+    }
+
     for (int i = 0; i < nPlayer; i++) {
+        clientInfo aPlayer{};
         aPlayer.playerName = aMsg[QString::number(i) + "_Name"].toString();
         aPlayer.city = aMsg[QString::number(i) + "_City"].toString();
         aPlayer.country = aMsg[QString::number(i) + "_Country"].toString();
@@ -608,7 +723,7 @@ void GamePlay::doNetworkLogin(QVariantMap aMsg)
         aPlayer.release = aMsg[QString::number(i) + "_Release"].toString();
         if (aPlayer.release.startsWith("3"))
             aPlayer.version = 3;
-        else if (aPlayer.release.startsWith(""))
+        else if (aPlayer.release.startsWith("4"))
             aPlayer.version = 4;
         else
             aPlayer.version = 0;
@@ -617,6 +732,8 @@ void GamePlay::doNetworkLogin(QVariantMap aMsg)
     }
 
     if (aMsg["Sender"] == m_pNetwork->localPlayerName()) {
+        m_bIsConnected = true;
+        emit connectedChanged();
         addMessage(aMsg["News"].toString());
         int i = 0;
         QString aChat;

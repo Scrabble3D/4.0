@@ -9,20 +9,20 @@ struct clientInfo {
     QString country;
     QString city;
     QDateTime gameStarted;
-    uint moveNumber;
+    uint moveNumber = 0;
     QString release;
-    uint version; //3.x = 3, 4.x = 4
+    uint version = 0; //3.x = 3, 4.x = 4
     QStringList mates;
     QDateTime registered;
-    uint rating;
-    uint gamesPlayed;
+    uint rating = 0;
+    uint gamesPlayed = 0;
     QString menuLang;
-    bool allowKibitz;
-    bool isKibitz;
-    uint groupID;
-    uint gameID;
-    bool isOpenForGames;
-    bool isExpanded;
+    bool allowKibitz = false;
+    bool isKibitz = false;
+    uint groupID = 0;
+    uint gameID = 0;
+    bool isOpenForGames = false;
+    bool isExpanded = false;
 };
 Q_DECLARE_METATYPE(clientInfo);
 
@@ -33,7 +33,7 @@ class playersTree : public QStandardItemModel
 public:
     enum ModelRoles {
         playerName = Qt::UserRole + 1,
-        icon = Qt::UserRole + 17,
+        icon = Qt::UserRole + 19,
         country = Qt::UserRole + 2,
         city = Qt::UserRole + 3,
         gameStarted = Qt::UserRole + 4,

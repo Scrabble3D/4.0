@@ -257,6 +257,30 @@ static char *zip_name_normalize(char *name, char *const nname, size_t len) {
   return nname;
 }
 
+static int zip_name_is_safe(const char *name) {
+  const char *component = NULL;
+  const char *p = NULL;
+
+  if (name == NULL || *name == '\0' || ISSLASH(*name) || HAS_DEVICE(name)) {
+    return 0;
+  }
+
+  component = name;
+  for (p = name; ; p++) {
+    if (*p == '\0' || ISSLASH(*p)) {
+      const size_t length = (size_t)(p - component);
+      if (length == 2 && component[0] == '.' && component[1] == '.') {
+        return 0;
+      }
+      if (*p == '\0') {
+        break;
+      }
+      component = p + 1;
+    }
+  }
+  return 1;
+}
+
 static mz_bool zip_name_match(const char *name1, const char *name2) {
   char *nname2 = NULL;
 
@@ -297,16 +321,16 @@ static int zip_archive_extract(mz_zip_archive *zip_archive, const char *dir,
   int err = 0;
   mz_uint i, n;
   char path[MAX_PATH + 1];
-  char symlink_to[MAX_PATH + 1];
   mz_zip_archive_file_stat info;
   size_t dirlen = 0;
   mz_uint32 xattr = 0;
+  mz_uint64 totalUncompSize = 0;
+  const mz_uint64 maxTotalUncompSize = 1024ULL * 1024ULL * 1024ULL;
 
   memset(path, 0, sizeof(path));
-  memset(symlink_to, 0, sizeof(symlink_to));
 
   dirlen = strlen(dir);
-  if (dirlen + 1 > MAX_PATH) {
+  if (dirlen == 0 || dirlen + 1 > MAX_PATH) {
     return ZIP_EINVENTNAME;
   }
 
@@ -329,6 +353,11 @@ static int zip_archive_extract(mz_zip_archive *zip_archive, const char *dir,
 
   // Get and print information about each file in the archive.
   n = mz_zip_reader_get_num_files(zip_archive);
+  if (n > 100000) {
+    err = ZIP_ECAPSIZE;
+    goto out;
+  }
+
   for (i = 0; i < n; ++i) {
     if (!mz_zip_reader_file_stat(zip_archive, i, &info)) {
       // Cannot get information about zip archive;
@@ -336,18 +365,36 @@ static int zip_archive_extract(mz_zip_archive *zip_archive, const char *dir,
       goto out;
     }
 
+    if (!zip_name_is_safe(info.m_filename)) {
+      err = ZIP_EINVENTNAME;
+      goto out;
+    }
+    if (info.m_uncomp_size > maxTotalUncompSize ||
+        totalUncompSize > maxTotalUncompSize - info.m_uncomp_size) {
+      err = ZIP_ECAPSIZE;
+      goto out;
+    }
+    totalUncompSize += info.m_uncomp_size;
+
     if (!zip_name_normalize(info.m_filename, info.m_filename,
-                            strlen(info.m_filename))) {
+                            strlen(info.m_filename)) ||
+        !zip_name_is_safe(info.m_filename)) {
       // Cannot normalize file name;
       err = ZIP_EINVENTNAME;
       goto out;
     }
+
+    const size_t nameLength = strlen(info.m_filename);
+    if (dirlen >= MAX_PATH || nameLength > MAX_PATH - dirlen - 1) {
+      err = ZIP_EINVENTNAME;
+      goto out;
+    }
 #if defined(_MSC_VER)
-    strncpy_s(&path[dirlen], MAX_PATH - dirlen, info.m_filename,
-              MAX_PATH - dirlen);
+    strncpy_s(&path[dirlen], MAX_PATH - dirlen, info.m_filename, nameLength);
 #else
-    strncpy(&path[dirlen], info.m_filename, MAX_PATH - dirlen);
+    memcpy(&path[dirlen], info.m_filename, nameLength);
 #endif
+    path[dirlen + nameLength] = '\0';
     err = zip_mkpath(path);
     if (err < 0) {
       // Cannot make a path
@@ -355,27 +402,10 @@ static int zip_archive_extract(mz_zip_archive *zip_archive, const char *dir,
     }
 
     if ((((info.m_version_made_by >> 8) == 3) ||
-         ((info.m_version_made_by >> 8) ==
-          19)) // if zip is produced on Unix or macOS (3 and 19 from
-               // section 4.4.2.2 of zip standard)
-        && info.m_external_attr &
-               (0x20 << 24)) { // and has sym link attribute (0x80 is file, 0x40
-                               // is directory)
-#if defined(_WIN32) || defined(__WIN32__) || defined(_MSC_VER) ||              \
-    defined(__MINGW32__)
-#else
-      if (info.m_uncomp_size > MAX_PATH ||
-          !mz_zip_reader_extract_to_mem_no_alloc(zip_archive, i, symlink_to,
-                                                 MAX_PATH, 0, NULL, 0)) {
-        err = ZIP_EMEMNOALLOC;
-        goto out;
-      }
-      symlink_to[info.m_uncomp_size] = '\0';
-      if (symlink(symlink_to, path) != 0) {
-        err = ZIP_ESYMLINK;
-        goto out;
-      }
-#endif
+         ((info.m_version_made_by >> 8) == 19)) &&
+        (info.m_external_attr & (0x20 << 24))) {
+      err = ZIP_EINVENTTYPE;
+      goto out;
     } else {
       if (!mz_zip_reader_is_file_a_directory(zip_archive, i)) {
         if (!mz_zip_reader_extract_to_file(zip_archive, i, path, 0)) {

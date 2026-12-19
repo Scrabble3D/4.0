@@ -78,17 +78,42 @@ struct Letter
         aList.append(State);
         return aList;
     };
-    void fromString(QStringList aList) {
-        What = aList[0];
-        Value = aList[1].toUInt();
-        IsJoker = aList[2] == "true";
-        IsRandom = aList[3] == "true";
-        When = aList[4].toUInt();
-        Who = aList[5].toUInt();
-        RackPos = aList[6].toUInt();
-        Where = aList[7].toUInt();
-        Point = Point3D(aList[8].toUInt(),aList[9].toUInt(),aList[10].toUInt());
-        State = static_cast<LetterState::State>(aList[11].toInt());
+    bool fromString(const QStringList &aList) {
+        if (aList.count() != 12)
+            return false;
+
+        Letter parsed;
+        parsed.What = aList[0];
+        bool ok = false;
+        parsed.Value = aList[1].toUInt(&ok);
+        if (!ok) return false;
+        if (aList[2] != "true" && aList[2] != "false") return false;
+        parsed.IsJoker = aList[2] == "true";
+        if (aList[3] != "true" && aList[3] != "false") return false;
+        parsed.IsRandom = aList[3] == "true";
+        parsed.When = aList[4].toUInt(&ok);
+        if (!ok) return false;
+        parsed.Who = aList[5].toUInt(&ok);
+        if (!ok) return false;
+        parsed.RackPos = aList[6].toUInt(&ok);
+        if (!ok) return false;
+        parsed.Where = aList[7].toUInt(&ok);
+        if (!ok) return false;
+
+        const int x = aList[8].toInt(&ok);
+        if (!ok) return false;
+        const int y = aList[9].toInt(&ok);
+        if (!ok) return false;
+        const int z = aList[10].toInt(&ok);
+        if (!ok) return false;
+        parsed.Point = Point3D(x, y, z);
+
+        const int state = aList[11].toInt(&ok);
+        if (!ok || state < LetterState::lsEmpty || state > LetterState::lsPlaced)
+            return false;
+        parsed.State = static_cast<LetterState::State>(state);
+        *this = parsed;
+        return true;
     }
     bool IsEmpty()
     {

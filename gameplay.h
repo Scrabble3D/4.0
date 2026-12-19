@@ -108,6 +108,7 @@ signals:
 
 public:
     explicit GamePlay(QQmlEngine *engine);
+    ~GamePlay() override;
 
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void runDemo();
@@ -122,7 +123,7 @@ public:
     Q_INVOKABLE bool canDrag(); // block dragging if letters have been marked to exchange
     Q_INVOKABLE void exchangeLetter(const unsigned int rackIndex); // check whether letters have been placed and mark for exchange otherwise
     Q_INVOKABLE QString getLastError() { if (m_pMoves.count()>0) return m_pMoves.last()->LastError(); else return ""; }
-    Q_INVOKABLE QString getPlayerName(const int index) { if (index<m_lPlayerNames.count()) return m_lPlayerNames[index]; else return ""; }
+    Q_INVOKABLE QString getPlayerName(const int index) { if (index >= 0 && index<m_lPlayerNames.count()) return m_lPlayerNames[index]; else return ""; }
     Q_INVOKABLE void addMessage(QString aWhat, QString aWho = "") { m_pMsgModel->addMessage(aWhat, aWho); }
 
     Q_INVOKABLE void saveConfig(QString fileName, QVariantMap configData);
@@ -130,10 +131,15 @@ public:
     Q_INVOKABLE void saveGame(QString fileName, const bool bSilent = false);
     Q_INVOKABLE void loadGame(QString fileName, const bool bSilent = false);
     Q_INVOKABLE void getRemoteGames() {
+        if (m_pNetwork == nullptr)
+            return;
         addMessage( tr("Requesting saved games from server...") );
         emit onSend(network::nwRemoteGames, m_pNetwork->localPlayerName(), "");
     }
     Q_INVOKABLE void loadRemoteGame(const int selectedRow) {
+        if (m_pNetwork == nullptr || selectedRow < 0 ||
+            selectedRow >= m_RemoteGamesModel->rowCount(QModelIndex()))
+            return;
         const QModelIndex idx = m_RemoteGamesModel->index(selectedRow,0);
         const QString fileName = m_RemoteGamesModel->data(idx, m_RemoteGamesModel->NameRole).toString();
         emit onSend(network::nwLoadGame, m_pNetwork->localPlayerName(), "Name="+fileName);
@@ -159,7 +165,7 @@ public:
     Q_INVOKABLE QString config() { return config::ini(); }
     Q_INVOKABLE QString replaceDigraph(const QString aLetter) { return replaceLetter.value(aLetter, aLetter); }
 
-    Q_INVOKABLE QString networkName() { return m_pNetwork->localPlayerName(); }
+    Q_INVOKABLE QString networkName() { return m_pNetwork ? m_pNetwork->localPlayerName() : ""; }
     Q_INVOKABLE void doInvite(QString sName);
     Q_INVOKABLE void setOpenForGames(bool isOpen) { emit onSend(network::nwRefresh, "all", isOpen ? "SetState=csOpenForGames" : "SetState=csNotOpen"); }
     Q_INVOKABLE void doLeave();
@@ -257,13 +263,19 @@ private:
     void doGameEnd();
     void doUpdateRack();
     bool doCheckWords(const bool bPrevious = false); //returns true if all words are found in dictionary; use nMove to check the previous
-    void doStartTimer(const bool doRun = true);
+    void doStartTimer(const bool doRun = true, const bool resetMoveTime = true);
     int getcomputeResults() {return m_nComputeResults; }
 
     int getWordCount() { return m_pDictionary->count(); }
 
     bool getIsConnected() { return m_bIsConnected; }
-    bool getIsLocalPlayer() { return (!m_bIsConnected) || (m_pNetwork->localPlayerName() == m_lPlayerNames[m_nCurrentPlayer]); }
+    bool getIsLocalPlayer() {
+        if (!m_bIsConnected)
+            return true;
+        if (m_pNetwork == nullptr || m_nCurrentPlayer < 0 || m_nCurrentPlayer >= m_lPlayerNames.count())
+            return false;
+        return m_pNetwork->localPlayerName() == m_lPlayerNames[m_nCurrentPlayer];
+    }
 
     int m_nStatInfoType = 0;
     QString getStatInfo() { return getStatInfoType(m_nStatInfoType); }
@@ -279,32 +291,32 @@ private:
 
     QStringList m_lPlayerNames;               // player names; also count
     QList<Letter> m_lBag;                     // letters in bag
-    bool m_bCanJokerExchange;                 // whether joker can be exchanged
-    uint m_nGameEndBonus;                     // bonus for ending the game
-    uint m_nNumberOfPasses;                   // number of zero moves until game ends
-    bool m_bChangeIsPass;                     // whether changing letters is treated as pass and counted for game end
-    TimeControlType m_eTimeControlType;       // type of time control (no, per game, per moves)
-    uint m_nTimeControlValue;                 // actual time limit
-    uint m_nLimitedExchange;                  // FEATURE: gameplay: limited exchange to n letters, eg. Italian rules
-    bool m_bWhatif;                           // FEATURE: gameplay: whether whatif is allowed
-    bool m_bAdd;                              // whether to add values of remaining tiles from other players to the winner's result
-    bool m_bSubtract;                        // whether to deduct the remaining pieces' values from the individual result
-    uint m_nJokerPenalty;                     // penalty for joker left on game end
-    uint m_nTimePenaltyValue;                 // penalty to continue game after time out
+    bool m_bCanJokerExchange = false;         // whether joker can be exchanged
+    uint m_nGameEndBonus = 0;                 // bonus for ending the game
+    uint m_nNumberOfPasses = 0;               // number of zero moves until game ends
+    bool m_bChangeIsPass = false;             // whether changing letters is treated as pass and counted for game end
+    TimeControlType m_eTimeControlType = tcNoLimit; // type of time control (no, per game, per moves)
+    uint m_nTimeControlValue = 0;             // actual time limit
+    uint m_nLimitedExchange = 0;              // FEATURE: gameplay: limited exchange to n letters, eg. Italian rules
+    bool m_bWhatif = false;                   // FEATURE: gameplay: whether whatif is allowed
+    bool m_bAdd = false;                      // whether to add values of remaining tiles from other players to the winner's result
+    bool m_bSubtract = false;                 // whether to deduct the remaining pieces' values from the individual result
+    uint m_nJokerPenalty = 0;                 // penalty for joker left on game end
+    uint m_nTimePenaltyValue = 0;             // penalty to continue game after time out
     QList<uint> m_nTimePenaltyCount;          // number of accepted time outs at game end
-    bool m_bTimeGameLost;                     // whether game is lost on game end (despite received points)
-    WordCheckMode m_eWordCheckMode;           // type of word checking (asked when placed, automatic poll, player objection)
-    uint m_nWordCheckPeriod;                  // time when objection is allowed
-    uint m_nWordCheckPenalty;                 // penalty when challenge was wrong
-    int m_nWordCheckBonus;                    // bonus for correct objection
-    int m_nScrabbleBonus;                     // bonus when all pieces are placed, usually 50
-    bool m_bIsCLABBERS;                       // FEATURE: gameplay: whether CLABBER variant is allowed
-    uint m_nPerformance;                      // absolute value: 0 = always the best word; >0 = randomly picked => doComputeMove()
+    bool m_bTimeGameLost = false;             // whether game is lost on game end (despite received points)
+    WordCheckMode m_eWordCheckMode = wcAsk;   // type of word checking (asked when placed, automatic poll, player objection)
+    uint m_nWordCheckPeriod = 0;              // time when objection is allowed
+    uint m_nWordCheckPenalty = 0;             // penalty when challenge was wrong
+    int m_nWordCheckBonus = 0;                // bonus for correct objection
+    int m_nScrabbleBonus = 0;                 // bonus when all pieces are placed, usually 50
+    bool m_bIsCLABBERS = false;               // FEATURE: gameplay: whether CLABBER variant is allowed
+    uint m_nPerformance = 0;                  // absolute value: 0 = always the best word; >0 = randomly picked => doComputeMove()
     QList<sharedMove> m_pMoves;
-    int m_nCurrentMove;
-    int m_nMoveHistory;
+    int m_nCurrentMove = 0;
+    int m_nMoveHistory = 0;
     int m_nCurrentPlayer = 0;
-    uint m_nPasses;
+    uint m_nPasses = 0;
     uint m_nPlayerCount = 1; // movecount % playercount=0 crashes
 
     bool m_bIsRunning = false;
@@ -316,35 +328,35 @@ private:
     PollType m_ePoll = ptNone;
     QString m_sChallengePlayer;               // stores the name of the player who send a challenge to the group
     bool m_bIsInitialized = false;            // false until the first game has been started; used to block save
-    bool m_bIsAccepted;                       // feedback for the UI to disable nextplayer
-    bool m_bIsFirstMove;                      // needed for checkmove()
-    int m_nProgress;
+    bool m_bIsAccepted = false;               // feedback for the UI to disable nextplayer
+    bool m_bIsFirstMove = true;               // needed for checkmove()
+    int m_nProgress = 0;
 
-    int m_nTimerID;
-    int m_nMoveTime;
-    int m_nTimeLeft;
+    int m_nTimerID = -1;
+    int m_nMoveTime = 0;
+    int m_nTimeLeft = 0;
 
-    bool m_bIsConnected; //whether in network mode or not
+    bool m_bIsConnected = false; //whether in network mode or not
     QVariantMap m_lGameConfig; //stores configuration for startNewGame()
     QVariantMap m_lAnswer; //true or false, or not yet answered, ie. < count()
-    board *m_pBoard, *m_pTempBoard = nullptr; //store the board while browsing the history
+    board *m_pBoard = nullptr, *m_pTempBoard = nullptr; //store the board while browsing the history
     QList<Letter> m_pTempLetters;
-    rackmodel *m_pRackModel;
-    boardmodel *m_pBoardModel;
-    cubemodel *m_pCubeModel;
-    msgmodel *m_pMsgModel;
-    gamecoursemodel *m_pGameCourseModel;
-    dictionarymodel *m_pDicListModel;
-    dictionary *m_pDictionary;
-    locList *m_pLocListModel;
-    playersTree *m_PlayersTreeModel;
-    remoteGamesModel *m_RemoteGamesModel;
+    rackmodel *m_pRackModel = nullptr;
+    boardmodel *m_pBoardModel = nullptr;
+    cubemodel *m_pCubeModel = nullptr;
+    msgmodel *m_pMsgModel = nullptr;
+    gamecoursemodel *m_pGameCourseModel = nullptr;
+    dictionarymodel *m_pDicListModel = nullptr;
+    dictionary *m_pDictionary = nullptr;
+    locList *m_pLocListModel = nullptr;
+    playersTree *m_PlayersTreeModel = nullptr;
+    remoteGamesModel *m_RemoteGamesModel = nullptr;
 
-    computemove *m_pComputeMove;
+    computemove *m_pComputeMove = nullptr;
     int m_nComputeResults = 0;
-    DownloadManager *m_pDownloadManager;
+    DownloadManager *m_pDownloadManager = nullptr;
 
-    QTranslator *m_pTranslator;
-    QQmlEngine *m_pEngine;
-    network *m_pNetwork;
+    QTranslator *m_pTranslator = nullptr;
+    QQmlEngine *m_pEngine = nullptr;
+    network *m_pNetwork = nullptr;
 };

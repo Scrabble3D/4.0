@@ -50,13 +50,13 @@ private:
     struct dicEntry {
         QString word;
         QString meaning;
-        int category;
+        int category = 0;
     };
 
     struct catInfo {
         QString name;
-        int value;
-        bool enabled;
+        int value = 0;
+        bool enabled = false;
     };
     QList<dicEntry> m_Words;
 

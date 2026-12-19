@@ -6,6 +6,7 @@
 #include <QQmlEngine> // localize()
 
 GamePlay::GamePlay(QQmlEngine *engine)
+    : QObject(engine)
 {
 
     m_pTranslator = new QTranslator(this);
@@ -61,12 +62,14 @@ GamePlay::GamePlay(QQmlEngine *engine)
 
     m_bIsConnected = false;
     m_PlayersTreeModel = new playersTree();
+    m_PlayersTreeModel->setParent(this);
     m_RemoteGamesModel = new remoteGamesModel(this);
 
     if (m_pDownloadManager->lastChecked() > 7)
         checkForUpdates();
 
     QSettings settings(config::ini(), QSettings::IniFormat);
+    settings.remove("config/nw_pass");
     QString locFile = settings.value("General/110n", "").toString();
     if (!locFile.isEmpty()) {
         QFileInfo finfo(config::file(locFile));
@@ -77,6 +80,12 @@ GamePlay::GamePlay(QQmlEngine *engine)
 #ifdef Q_OS_ANDROID
     loadGame(config::file("lastgame.ssg"), true); //silent
 #endif
+}
+
+GamePlay::~GamePlay()
+{
+    delete m_pTempBoard;
+    delete m_pBoard;
 }
 
 void GamePlay::checkForUpdates()
@@ -197,6 +206,45 @@ void GamePlay::syncChallengeWord()
 
 void GamePlay::startNewGame(QVariantMap gameConfig)
 {
+    const QStringList playerNames = gameConfig["PlayerNames"].toStringList();
+    const int playerCount = playerNames.count();
+    const int rackSize = gameConfig["RackSize"].toInt();
+    const QVariantList letterList = gameConfig["LetterList"].toList();
+    const int randomCount = gameConfig["NumberOfRandoms"].toInt();
+    const int jokerCount = gameConfig["NumberOfJokers"].toInt();
+    const int timeControlType = gameConfig["TimeControlType"].toInt();
+    const int timeControlValue = gameConfig["TimeControlValue"].toInt();
+    const int wordCheckMode = gameConfig["WordCheckType"].toInt();
+
+    bool validConfig = playerCount > 0 && playerCount <= 4 &&
+                       rackSize >= 0 && rackSize <= 99 &&
+                       !letterList.isEmpty() && letterList.count() % 3 == 0 &&
+                       randomCount >= 0 && randomCount <= 99 &&
+                       jokerCount >= 0 && jokerCount <= 99 &&
+                       timeControlType >= tcNoLimit && timeControlType <= tcPerGame &&
+                       (timeControlType == tcNoLimit || timeControlValue > 0) &&
+                       wordCheckMode >= wcAsk && wordCheckMode <= wcChallenge;
+
+    qint64 baseLetterCount = 0;
+    for (int i = 0; i + 2 < letterList.count(); i += 3) {
+        const int value = letterList[i+1].toInt();
+        const int count = letterList[i+2].toInt();
+        if (letterList[i].toString().isEmpty() || value < 0 || value > 99 || count < 0 || count > 99)
+            validConfig = false;
+        if (count > 0)
+            baseLetterCount += count;
+    }
+    const qint64 availableLetters = baseLetterCount + qMax(0, randomCount) + qMax(0, jokerCount);
+    if ((randomCount > 0 && baseLetterCount == 0) || availableLetters < playerCount * rackSize)
+        validConfig = false;
+
+    board candidate;
+    if (!validConfig || !candidate.initialize(gameConfig["FieldTypeArray"].toList(),
+                                              gameConfig["Is3D"].toBool())) {
+        addMessage(tr("Invalid game configuration."));
+        return;
+    }
+
     doSelectedMoveChanged(-1);
     m_lPlayerNames.clear();
     emit numberOfPlayersChanged(); //refreh names in case the number is equal
@@ -211,18 +259,24 @@ void GamePlay::startNewGame(QVariantMap gameConfig)
     m_pMsgModel->playerNames(m_lPlayerNames); //to highlight player messages
     emit numberOfPlayersChanged();
 
-    m_pBoard->initialize(gameConfig["FieldTypeArray"].toList(), gameConfig["Is3D"].toBool());
+    if (!m_pBoard->initialize(gameConfig["FieldTypeArray"].toList(), gameConfig["Is3D"].toBool())) {
+        addMessage(tr("Invalid game configuration."));
+        return;
+    }
     m_pBoardModel->reset();
     if ( gameConfig["Is3D"].toBool() ) m_pCubeModel->updateSquare();
     emit boardSizeChanged();
     emit is3DChanged();
     m_nPlayerCount = m_lPlayerNames.count();
     m_nCurrentPlayer = 0;
-    m_pRackModel->initialize( m_nPlayerCount, gameConfig["RackSize"].toInt() );
+    if (!m_pRackModel->initialize(m_nPlayerCount, rackSize)) {
+        addMessage(tr("Invalid game configuration."));
+        return;
+    }
 
     m_lBag.clear();
     QString sChars;
-    QVariantList aLetterList = gameConfig["LetterList"].toList();
+    QVariantList aLetterList = letterList;
     for (int i = 0; i < aLetterList.count(); i+=3) {
         Letter aLetter;
         aLetter.What = aLetterList[i].toString();
@@ -233,7 +287,7 @@ void GamePlay::startNewGame(QVariantMap gameConfig)
     }
     m_pDictionary->setLetterSet(sChars);
 
-    const int nRandom = gameConfig["NumberOfRandoms"].toInt() | 0;
+    const int nRandom = randomCount;
     if (nRandom > 0) {
         if (nSeed == -1) nSeed = time(0);
         QRandomGenerator rand(nSeed);
@@ -245,7 +299,7 @@ void GamePlay::startNewGame(QVariantMap gameConfig)
         }
     }
 
-    const int nJoker = gameConfig["NumberOfJokers"].toInt() | 0;
+    const int nJoker = jokerCount;
     if (nJoker > 0) {
         for (int i = 0; i < nJoker; i++) {
             Letter aLetter;
@@ -346,6 +400,9 @@ void GamePlay::startNewGame(QVariantMap gameConfig)
 
 void GamePlay::nextPlayer(const bool bIsLoading)
 {
+    if (m_pMoves.isEmpty() || m_nPlayerCount == 0)
+        return;
+
     // stop the timer
     if (!bIsLoading && (m_nTimerID > -1)) {
         killTimer(m_nTimerID);
@@ -465,7 +522,8 @@ void GamePlay::nextPlayer(const bool bIsLoading)
     emit currentMoveChanged();
 
     if (m_lBag.count() < m_pRackModel->rackSize())
-        for (int i : std::as_const(m_bCanCambioSecco)) m_bCanCambioSecco[i] = false;
+        for (int i = 0; i < m_bCanCambioSecco.count(); i++)
+            m_bCanCambioSecco[i] = false;
     emit cambioSeccoChanged();
 
     //start the timer
@@ -631,6 +689,9 @@ void GamePlay::doUpdateRack()
 
 bool GamePlay::doCheckWords(const bool bPrevious)
 {
+    if (m_pMoves.isEmpty() || (bPrevious && m_pMoves.count() < 2))
+        return false;
+
     const QString placed = bPrevious ? m_pMoves[m_pMoves.count()-2]->PlacedWord
                                      : m_pMoves.last()->PlacedWord;
     const QString connected = bPrevious ? m_pMoves[m_pMoves.count()-2]->ConnectedWords
@@ -652,9 +713,10 @@ bool GamePlay::doCheckWords(const bool bPrevious)
     return true;
 }
 
-void GamePlay::doStartTimer(const bool doRun)
+void GamePlay::doStartTimer(const bool doRun, const bool resetMoveTime)
 {
-    m_nMoveTime = 0;
+    if (resetMoveTime)
+        m_nMoveTime = 0;
     if (m_eTimeControlType == tcNoLimit)
         m_nTimeLeft = 0;
     else if (m_eTimeControlType == tcPerMove)
@@ -672,14 +734,18 @@ void GamePlay::doStartTimer(const bool doRun)
 
 bool GamePlay::canDrop(const unsigned int boardIndex)
 {
-    if (!getIsLocalPlayer())
+    const uint planeSize = static_cast<uint>(m_pBoard->getBoardSize() * m_pBoard->getBoardSize());
+    if (!getIsLocalPlayer() || m_pMoves.isEmpty() || boardIndex >= planeSize)
         return false;
-    int z = m_pBoard->pointToWhere( m_pBoard->pos3D(boardIndex) );
+    int z = m_pBoard->pointToWhere(m_pBoard->pos3D(static_cast<int>(boardIndex)));
     return (m_pBoard->getLetter(z).State == LetterState::lsEmpty);
 }
 
 bool GamePlay::canDrag()
 {
+    if (m_pMoves.isEmpty())
+        return false;
+
     for (int i=0; i<m_pRackModel->rackSize(); i++)
         if (m_pRackModel->getLetter(i).IsExchange) {
             m_pMoves.last()->setLastError(tr("No placing possible after tiles have been marked for exchange."));
@@ -692,8 +758,12 @@ bool GamePlay::canDrag()
 
 void GamePlay::exchangeLetter(const unsigned int rackIndex)
 {
+    const int rackSize = m_pRackModel->rackSize();
+    if (m_pMoves.isEmpty() || rackIndex >= static_cast<unsigned int>(rackSize))
+        return;
+
     //bag needs to have letters left
-    if (m_lBag.count() < m_pRackModel->rackSize()) {
+    if (m_lBag.count() < rackSize) {
         m_pMoves.last()->setLastError(tr("Not enough tiles left."));
         emit lastErrorChanged();
         return;
@@ -714,6 +784,9 @@ void GamePlay::exchangeLetter(const unsigned int rackIndex)
 
 void GamePlay::resetPieces()
 {
+    if (m_pMoves.isEmpty())
+        return;
+
     m_pMoves.last()->clear();
     Letter aLetter;
     for (int i=0; i<m_pBoard->getFieldSize(); i++)
@@ -726,6 +799,9 @@ void GamePlay::resetPieces()
 
 void GamePlay::rollbackLastMove()
 {
+    if (m_pMoves.count() < 2 || m_nPlayerCount == 0 || m_nCurrentMove <= 0)
+        return;
+
     const int nLastPlayer = (m_nCurrentMove - 1) % m_nPlayerCount;
     m_pMoves[m_pMoves.count() - 2]->clear();
     m_pGameCourseModel->clearLastMove();
@@ -768,8 +844,12 @@ void GamePlay::rollbackLastMove()
 
 void GamePlay::timerEvent(QTimerEvent *event)
 {
+    if (!m_bIsRunning)
+        return;
+
     if ((m_eTimeControlType == tcPerGame) && //time control per game
         (m_nMoveTime >= m_nTimeLeft) &&      //no time left
+        m_nCurrentPlayer >= 0 && m_nCurrentPlayer < m_nTimePenaltyCount.count() &&
         (m_nTimePenaltyCount[m_nCurrentPlayer] > 0) && //buying time is possible
         (m_pGameCourseModel->getScore(m_nCurrentPlayer) > int(m_nTimePenaltyValue))) { //player has enough points to buy time
 
@@ -802,6 +882,12 @@ void GamePlay::timerEvent(QTimerEvent *event)
 //called directly or via syncCambioSecco() => onCambioSecco() in network mode
 void GamePlay::doCambioSecco()
 {
+    if (m_nCurrentPlayer < 0 || m_nCurrentPlayer >= m_lPlayerNames.count() ||
+        m_nCurrentPlayer >= m_bCanCambioSecco.count()) {
+        qWarning() << "Invalid current player for Cambio Secco" << m_nCurrentPlayer;
+        return;
+    }
+
     m_pMsgModel->addMessage(tr("%1 uses the Cambio Secco to exchange all letters.").arg(
                                 m_lPlayerNames[m_nCurrentPlayer]),
                             m_lPlayerNames[m_nCurrentPlayer]);
@@ -864,17 +950,36 @@ QString GamePlay::getAllStat()
 
 void GamePlay::dropLetter(const uint rackIndex, const uint boardIndex)
 {
-    Letter aLetter = m_pRackModel->getLetter(rackIndex);
+    if (m_pMoves.isEmpty())
+        return;
+
+    const uint planeSize = static_cast<uint>(m_pBoard->getBoardSize() * m_pBoard->getBoardSize());
+    const int rackSize = m_pRackModel->rackSize();
+    if (boardIndex >= planeSize || rackIndex >= static_cast<unsigned int>(rackSize)) {
+        m_pMoves.last()->setLastError(tr("Invalid letter placement."));
+        emit lastErrorChanged();
+        return;
+    }
+
+    Letter aLetter = m_pRackModel->getLetter(static_cast<int>(rackIndex));
+    if (aLetter.IsEmpty()) {
+        m_pMoves.last()->setLastError(tr("Invalid letter placement."));
+        emit lastErrorChanged();
+        return;
+    }
 
     aLetter.State = LetterState::lsBoard;
     aLetter.When = m_bIsHistory ? m_nMoveHistory : m_nCurrentMove;
     aLetter.Who = m_nCurrentPlayer;
-    aLetter.Point = m_pBoard->pos3D(boardIndex);
+    aLetter.Point = m_pBoard->pos3D(static_cast<int>(boardIndex));
     aLetter.Where = m_pBoard->pointToWhere(aLetter.Point);
-    m_pBoard->setLetter(aLetter);
+    if (!m_pBoard->setLetter(aLetter) || !m_pRackModel->placeLetter(static_cast<int>(rackIndex))) {
+        m_pMoves.last()->setLastError(tr("Invalid letter placement."));
+        emit lastErrorChanged();
+        return;
+    }
     m_pBoardModel->updateSquare(aLetter.Point);
     if (m_pBoard->is3D()) cubeModel()->updateSquare(aLetter.Point);
-    m_pRackModel->placeLetter(rackIndex);
 
     if (!m_bIsHistory) {
         m_bIsAccepted = m_pMoves.last()->addLetter(aLetter);
@@ -897,7 +1002,11 @@ void GamePlay::dropLetterRack(const uint fromIndex, const uint toIndex)
 
 void GamePlay::jokerLetter(const uint boardIndex, const QString aWhat)
 {
-    int z = m_pBoard->pointToWhere( m_pBoard->pos3D(boardIndex) );
+    const uint planeSize = static_cast<uint>(m_pBoard->getBoardSize() * m_pBoard->getBoardSize());
+    if (m_pMoves.isEmpty() || boardIndex >= planeSize)
+        return;
+
+    int z = m_pBoard->pointToWhere(m_pBoard->pos3D(static_cast<int>(boardIndex)));
     m_pBoard->setJokerLetter(z, aWhat);
     if (!m_bIsHistory)
         m_pMoves.last()->setJokerLetter(z, aWhat);
@@ -908,7 +1017,11 @@ void GamePlay::jokerLetter(const uint boardIndex, const QString aWhat)
 
 int GamePlay::removeLetter(const uint boardIndex)
 {
-    int z = m_pBoard->pointToWhere( m_pBoard->pos3D(boardIndex) );
+    const uint planeSize = static_cast<uint>(m_pBoard->getBoardSize() * m_pBoard->getBoardSize());
+    if (m_pMoves.isEmpty() || boardIndex >= planeSize)
+        return 0;
+
+    int z = m_pBoard->pointToWhere(m_pBoard->pos3D(static_cast<int>(boardIndex)));
     Letter aLetter = m_pBoard->getLetter(z);
     removeLetter(aLetter);
     return aLetter.RackPos;
@@ -1098,10 +1211,11 @@ void GamePlay::doComputeMove()
     if ((m_nComputeResults == 0) &&
         (m_lBag.count() >= m_pRackModel->rackSize()))
         m_pComputeMove->markLettersForExchange(m_pRackModel);
-    else
+    else if (m_nComputeResults > 0)
     {
-        int nMove = QRandomGenerator::global()->bounded(m_nPerformance);
-        placeBestMove(nMove + 1);
+        const uint moveCount = qMin(m_nPerformance, static_cast<uint>(m_nComputeResults));
+        const uint nMove = moveCount > 1 ? QRandomGenerator::global()->bounded(moveCount) : 0;
+        placeBestMove(static_cast<int>(nMove + 1));
     }
     nextPlayer();
 }
@@ -1190,7 +1304,9 @@ QVariantMap GamePlay::loadConfig(QString fileName)
 void GamePlay::saveGame(QString fileName, const bool bSilent)
 {
 #ifndef Q_OS_ANDROID
-    fileName = QUrl(fileName).toLocalFile(); //android reports content:// while it's file:// on desktop
+    const QUrl fileUrl(fileName);
+    if (fileUrl.isLocalFile())
+        fileName = fileUrl.toLocalFile();
 #endif
 
     QSettings settings(fileName, QSettings::IniFormat);
@@ -1315,21 +1431,126 @@ void GamePlay::saveGame(QString fileName, const bool bSilent)
 void GamePlay::loadGame(QString fileName, const bool bSilent)
 {
 #ifndef Q_OS_ANDROID
-    fileName = QUrl(fileName).toLocalFile(); //android reports content:// while desktop uses file://
+    const QUrl fileUrl(fileName);
+    if (fileUrl.isLocalFile())
+        fileName = fileUrl.toLocalFile();
 #endif
 
     QFile aFile;
     if (!aFile.exists(fileName))
         return;
 
-    if (m_bIsRunning && (m_nTimerID > -1)) {
+    QSettings settings(fileName, QSettings::IniFormat);
+    const int savedPlayerCount = settings.value("game/PlayerNames").toStringList().count();
+    const int savedRackSize = settings.value("game/RackSize").toInt();
+    const bool savedIs3D = settings.value("game/3D").toBool();
+    const int savedTimeControl = settings.value("game/TimeControlType").toInt();
+    const int savedTimeValue = settings.value("game/TimeControlValue").toInt();
+    const int savedWordCheck = settings.value("game/WordCheckMode").toInt();
+    board candidate;
+    if (settings.status() != QSettings::NoError ||
+        savedPlayerCount <= 0 || savedPlayerCount > 4 ||
+        savedRackSize < 0 || savedRackSize > 99 ||
+        savedTimeControl < tcNoLimit || savedTimeControl > tcPerGame ||
+        (savedTimeControl != tcNoLimit && savedTimeValue <= 0) ||
+        savedWordCheck < wcAsk || savedWordCheck > wcChallenge ||
+        !candidate.initialize(settings.value("board/fieldtypes").toList(), savedIs3D)) {
+        addMessage(tr("Invalid saved game."));
+        return;
+    }
+
+    struct SavedMove {
+        int time = 0;
+        QList<Letter> letters;
+        QList<Letter> rack;
+        int bonusWho = -1;
+        int bonus = 0;
+    };
+    QList<Letter> savedBag;
+    QList<QList<Letter>> savedRacks;
+    QList<SavedMove> savedMoves;
+
+    int arraySize = settings.beginReadArray("bag");
+    for (int i = 0; i < arraySize; i++) {
+        settings.setArrayIndex(i);
+        Letter letter;
+        if (!letter.fromString(settings.value("letter").toStringList())) {
+            addMessage(tr("Invalid saved game."));
+            return;
+        }
+        savedBag.append(letter);
+    }
+    settings.endArray();
+
+    settings.beginReadArray("player");
+    for (int playerIndex = 0; playerIndex < savedPlayerCount; playerIndex++) {
+        settings.setArrayIndex(playerIndex);
+        settings.beginReadArray("rack");
+        QList<Letter> rack;
+        for (int rackIndex = 0; rackIndex < savedRackSize; rackIndex++) {
+            settings.setArrayIndex(rackIndex);
+            Letter letter;
+            if (!letter.fromString(settings.value("letter").toStringList()) ||
+                letter.RackPos >= static_cast<unsigned int>(savedRackSize)) {
+                addMessage(tr("Invalid saved game."));
+                return;
+            }
+            rack.append(letter);
+        }
+        settings.endArray();
+        savedRacks.append(rack);
+    }
+    settings.endArray();
+
+    arraySize = settings.beginReadArray("moves");
+    for (int i = 0; i < arraySize; i++) {
+        settings.setArrayIndex(i);
+        SavedMove savedMove;
+        savedMove.time = settings.value("time").toInt();
+
+        int letterCount = settings.beginReadArray("move");
+        for (int j = 0; j < letterCount; j++) {
+            settings.setArrayIndex(j);
+            Letter letter;
+            if (!letter.fromString(settings.value("letter").toStringList()) ||
+                !candidate.isValidPoint(letter.Point)) {
+                addMessage(tr("Invalid saved game."));
+                return;
+            }
+            savedMove.letters.append(letter);
+        }
+        settings.endArray();
+
+        letterCount = settings.beginReadArray("rack");
+        for (int j = 0; j < letterCount; j++) {
+            settings.setArrayIndex(j);
+            Letter letter;
+            if (!letter.fromString(settings.value("letter").toStringList())) {
+                addMessage(tr("Invalid saved game."));
+                return;
+            }
+            savedMove.rack.append(letter);
+        }
+        settings.endArray();
+        savedMove.bonusWho = settings.value("bonuswho").toInt();
+        savedMove.bonus = settings.value("bonus").toInt();
+        savedMoves.append(savedMove);
+    }
+    settings.endArray();
+
+    if (settings.status() != QSettings::NoError) {
+        addMessage(tr("Invalid saved game."));
+        return;
+    }
+
+    if (m_nTimerID > -1) {
         killTimer(m_nTimerID);
         m_nTimerID = -1;
     }
 
-    QSettings settings(fileName, QSettings::IniFormat);
     m_pGameCourseModel->clear();
     m_lPlayerNames.clear();
+    m_nPasses = 0;
     bool bIs3D;
     int aRackSize;
     settings.beginGroup("game");
@@ -1346,14 +1567,14 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
         m_eTimeControlType = static_cast<TimeControlType>(settings.value("TimeControlType").toInt());
         m_nTimeControlValue = settings.value("TimeControlValue").toUInt();
         m_nLimitedExchange = settings.value("LimitedExchange").toUInt();
-        QStringList aList = settings.value("TimePenaltyCount").toString().split(",");
+        QStringList aList = settings.value("CambioSecco").toString().split(",");
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
         if (aList.count() != m_nPlayerCount)
             qWarning() << "Cambio Secco count doesn't match player count!";
 #endif
         m_bCanCambioSecco.clear();
-        for (int i = 0; i < aList.count(); i++)
-            m_bCanCambioSecco.append(aList[i].toInt());
+        for (int i = 0; i < static_cast<int>(m_nPlayerCount); i++)
+            m_bCanCambioSecco.append(aList.value(i).toInt());
         m_bWhatif = settings.value("/Whatif").toBool();
         m_bAdd = settings.value("Add").toBool();
         m_bSubtract = settings.value("Subtract").toBool();
@@ -1365,8 +1586,8 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
             qWarning() << "Penalty count doesn't match player count!";
 #endif
         m_nTimePenaltyCount.clear();
-        for (int i = 0; i < aList.count(); i++)
-            m_nTimePenaltyCount.append(aList[i].toUInt());
+        for (int i = 0; i < static_cast<int>(m_nPlayerCount); i++)
+            m_nTimePenaltyCount.append(aList.value(i).toUInt());
         m_bTimeGameLost = settings.value("TimeGameLost").toBool();
         m_eWordCheckMode = static_cast<WordCheckMode>(settings.value("WordCheckMode").toInt());
         m_nWordCheckPeriod = settings.value("WordCheckPeriod").toUInt();
@@ -1377,11 +1598,10 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
     }
     settings.endGroup();
 
+    // All saved letters were validated before changing the current game.
     settings.beginGroup("board");
     {
-        QVariantList aList;
-        aList = settings.value("fieldtypes").toList();
-        m_pBoard->initialize(aList, bIs3D);
+        m_pBoard->initialize(&candidate);
         m_pBoardModel->reset();
         if (bIs3D) m_pCubeModel->updateSquare();
         emit boardSizeChanged();
@@ -1389,38 +1609,16 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
     }
     settings.endGroup();
 
-    int size = settings.beginReadArray("bag");
-    {
-        m_lBag.clear();
-        Letter aLetter;
-        for (int i = 0; i < size; ++i) {
-            settings.setArrayIndex(i);
-            aLetter.fromString(settings.value("letter").toStringList());
-            m_lBag.append(aLetter);
-        }
-    }
-    settings.endArray();
+    m_lBag = savedBag;
 
     m_pRackModel->initialize(m_nPlayerCount, aRackSize);
-    Letter aLetter;
-    settings.beginReadArray("player");
-    {
-        for (uint nPlayerIndex = 0; nPlayerIndex < m_nPlayerCount; nPlayerIndex++) {
-            settings.setArrayIndex(nPlayerIndex);
-
-            settings.beginReadArray("rack");
-            for (int nRackIndex = 0; nRackIndex < m_pRackModel->rackSize(); nRackIndex++) {
-                settings.setArrayIndex(nRackIndex);
-                aLetter.fromString(settings.value("letter").toStringList());
-                m_pRackModel->setLetter(aLetter, true, nPlayerIndex);
-            }
-            settings.endArray();
-        }
+    for (int playerIndex = 0; playerIndex < savedRacks.count(); playerIndex++) {
+        for (int rackIndex = 0; rackIndex < savedRacks[playerIndex].count(); rackIndex++)
+            m_pRackModel->setLetter(savedRacks[playerIndex][rackIndex], true, playerIndex);
     }
-    settings.endArray();
 
     m_bIsAccepted = true;
-    int nMoves = settings.beginReadArray("moves");
+    const int nMoves = savedMoves.count();
     {
         m_nCurrentMove = 0;
         m_nCurrentPlayer = 0;
@@ -1431,45 +1629,28 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
         //initialize game
         m_pMoves.append(sharedMove(new move(m_bIsFirstMove, m_pBoard)));
 
-        Letter aLetter;
         m_nMoveTime = 0; //zero at beginning
         for (int i = 0; i < nMoves; i++) {
-            settings.setArrayIndex(i);
-            m_nMoveTime = settings.value("time").toInt();
-            //update move
-            int nLetters = settings.beginReadArray("move");
-            for (int j=0; j < nLetters; j++) {
-                settings.setArrayIndex(j);
-                aLetter.fromString(settings.value("letter").toStringList());
+            const SavedMove &savedMove = savedMoves[i];
+            m_nMoveTime = savedMove.time;
+            for (Letter aLetter : savedMove.letters) {
                 m_pBoard->setLetter(aLetter);
                 m_bIsAccepted = m_pMoves.last()->addLetter(aLetter);
             }
-            if (nLetters == m_pRackModel->rackSize())
+            if (savedMove.letters.count() == m_pRackModel->rackSize())
                 m_pMoves.last()->setBonus( m_nScrabbleBonus, true ); //while playing done in dropLetter()
-            settings.endArray();
-            //update rack for gamecourse browsing
-            QList<Letter> aLetters;
-            nLetters = settings.beginReadArray("rack");
-            for (int j=0; j < nLetters; j++) {
-                settings.setArrayIndex(j);
-                aLetter.fromString(settings.value("letter").toStringList());
-                aLetters.append(aLetter);
-            }
-            settings.endArray();
             if (i < nMoves-1) //initial rack of very last move is stored in setLocalPlayer()
-                m_pRackModel->setInitialRack(aLetters);
+                m_pRackModel->setInitialRack(savedMove.rack);
 
             if (i < nMoves-1) {
                 nextPlayer(true); //bIsLoading = true; last move when game has ended follows below
-                int nBonusWho = settings.value("bonuswho").toInt();
-                if (nBonusWho > -1)
-                    m_pGameCourseModel->addBonus(nBonusWho, settings.value("bonus").toInt());
+                if (savedMove.bonusWho > -1)
+                    m_pGameCourseModel->addBonus(savedMove.bonusWho, savedMove.bonus);
             }
             else
                 m_pBoardModel->updateAllSquares(); //refresh for currently placed pieces
         }
     }
-    settings.endArray();
 
     if (settings.value("game/IsRunning").toBool() == false) {
         if (m_pMoves.last()->PlacedWord.isEmpty())
@@ -1516,10 +1697,8 @@ void GamePlay::loadGame(QString fileName, const bool bSilent)
     emit isComputingChanged();
     emit statTotalChanged();
 
-    if ((m_eTimeControlType != tcNoLimit) && (m_nTimeLeft == 0))
-        nextPlayer();
-    else
-        m_nTimerID = startTimer(1000);
+    if (m_bIsRunning)
+        doStartTimer(true, false);
 
     if (!bSilent)
         m_pMsgModel->addMessage(tr("Successfully loaded game from %1.").arg(fileName));

@@ -48,8 +48,8 @@ private:
     struct dicListData {
         QString NativeName;
         QString EnglishName;
-        int InstalledVersionNumber;
-        int AvailableVersionNumber;
+        int InstalledVersionNumber = -1;
+        int AvailableVersionNumber = -1;
         QString InstalledVersion;
         QString AvailableVersion;
         QString FileName;

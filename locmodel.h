@@ -47,12 +47,12 @@ private:
         QString InstalledVersion;
         QString Author;
         //calculated values
-        int InstalledVersionNumber;
-        int AvailableVersionNumber;
+        int InstalledVersionNumber = -1;
+        int AvailableVersionNumber = -1;
     };
 
-    QTranslator *m_pTranslator;
-    int m_nLoadedLocFile; //index of currently active dic
+    QTranslator *m_pTranslator = nullptr;
+    int m_nLoadedLocFile = -1; //index of currently active dic
     QList<locListData> m_LocFiles;
 
     QStringList m_CanUpdate;

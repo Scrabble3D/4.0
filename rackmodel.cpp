@@ -6,10 +6,17 @@ rackmodel::rackmodel(QObject *parent)
 {
     m_nRackSize = 0;
     m_nPlayerCount = 0;
+    m_nActivePlayer = 0;
+    m_nLocalPlayer = 0;
 }
 
-void rackmodel::initialize(const int nPlayerCount, const int nRackSize)
+bool rackmodel::initialize(const int nPlayerCount, const int nRackSize)
 {
+    if (nPlayerCount <= 0 || nPlayerCount > 4 || nRackSize < 0 || nRackSize > 99) {
+        qWarning() << "Invalid rack dimensions" << nPlayerCount << nRackSize;
+        return false;
+    }
+
     m_nPlayerCount = nPlayerCount;
     m_nActivePlayer = 0;
     m_nLocalPlayer = 0;
@@ -26,52 +33,65 @@ void rackmodel::initialize(const int nPlayerCount, const int nRackSize)
     }
 
     endResetModel();
+    return true;
 }
 
-void rackmodel::setLetter(const Letter aLetter, const bool bSilent, int nPlayer)
+bool rackmodel::setLetter(const Letter aLetter, const bool bSilent, int nPlayer)
 {
-    const int nIndex = aLetter.RackPos;
-
     if (nPlayer == -1)
         nPlayer = m_nActivePlayer;
-    if (nPlayer > m_nPlayerCount-1) {
-#if defined(Q_OS_LINUX) && defined(QT_DEBUG)
-        qWarning("Setting letter failed");
-#endif
-        return;
-    }
-    if ((nIndex >= 0) && (nIndex < m_nRackSize))
-    {
-        if (!bSilent) beginResetModel();
-        m_lPieces[nPlayer][nIndex] = aLetter;
-        if (!bSilent) endResetModel();
-    }
+    if (nPlayer < 0 || nPlayer >= m_lPieces.count())
+        return false;
+    if (aLetter.RackPos >= static_cast<unsigned int>(m_lPieces[nPlayer].count()))
+        return false;
+
+    const int nIndex = static_cast<int>(aLetter.RackPos);
+    if (!bSilent) beginResetModel();
+    m_lPieces[nPlayer][nIndex] = aLetter;
+    if (!bSilent) endResetModel();
+    return true;
 }
 
-void rackmodel::placeLetter(const int index, const bool bVisible)
+bool rackmodel::placeLetter(const int index, const bool bVisible)
 {
-    if ( (index >= 0) && (index < m_lPieces[m_nActivePlayer].count()) ) {
-        if (bVisible) beginResetModel();
-        m_lPieces[m_nActivePlayer][index] = EmptyLetter;
-        if (bVisible) endResetModel();
-    } else
-        qFatal("Cannot place letter");
+    if (m_nActivePlayer < 0 || m_nActivePlayer >= m_lPieces.count())
+        return false;
+    if (index < 0 || index >= m_lPieces[m_nActivePlayer].count())
+        return false;
+
+    if (bVisible) beginResetModel();
+    m_lPieces[m_nActivePlayer][index] = EmptyLetter;
+    if (bVisible) endResetModel();
+    return true;
 }
 
-void rackmodel::toggleExchangeFlag(const int index)
+bool rackmodel::toggleExchangeFlag(const int index)
 {
+    if (m_nActivePlayer < 0 || m_nActivePlayer >= m_lPieces.count())
+        return false;
+    if (index < 0 || index >= m_lPieces[m_nActivePlayer].count())
+        return false;
+
     m_lPieces[m_nActivePlayer][index].IsExchange = !m_lPieces[m_nActivePlayer][index].IsExchange;
     QModelIndex aIndex = this->index( index );
     emit dataChanged(aIndex, aIndex, { IsExchangeRole } );
+    return true;
 }
 
-void rackmodel::move(const uint fromIndex, const uint toIndex)
+bool rackmodel::move(const uint fromIndex, const uint toIndex)
 {
+    if (m_nActivePlayer < 0 || m_nActivePlayer >= m_lPieces.count())
+        return false;
+    const uint rackSize = static_cast<uint>(m_lPieces[m_nActivePlayer].count());
+    if (fromIndex >= rackSize || toIndex >= rackSize)
+        return false;
+
     beginResetModel();
     m_lPieces[m_nActivePlayer][fromIndex].RackPos = toIndex;
     m_lPieces[m_nActivePlayer][toIndex].RackPos = fromIndex;
     m_lPieces[m_nActivePlayer].swapItemsAt(fromIndex, toIndex);
     endResetModel();
+    return true;
 }
 
 Letter rackmodel::getLetter(const int nRackIndex, int nPlayer) const
@@ -79,7 +99,8 @@ Letter rackmodel::getLetter(const int nRackIndex, int nPlayer) const
     if (nPlayer == -1)
         nPlayer = m_nActivePlayer;
 
-    if ((nPlayer < m_nPlayerCount) && (nRackIndex < m_nRackSize))
+    if (nPlayer >= 0 && nPlayer < m_lPieces.count() &&
+        nRackIndex >= 0 && nRackIndex < m_lPieces[nPlayer].count())
         return m_lPieces[nPlayer][nRackIndex];
     else {
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
@@ -89,36 +110,45 @@ Letter rackmodel::getLetter(const int nRackIndex, int nPlayer) const
     }
 }
 
-void rackmodel::setActivePlayer(const int nPlayer)
+bool rackmodel::setActivePlayer(const int nPlayer)
 {
-    if (nPlayer < m_nPlayerCount) {
-        beginResetModel();
-        //update current player
-        m_nActivePlayer = nPlayer;
-        endResetModel();
-        setInitialRack();
-    }
+    if (nPlayer < 0 || nPlayer >= m_lPieces.count()) {
 #if defined(Q_OS_LINUX) && defined(QT_DEBUG)
-    else
         qWarning() << "Active player cannot be set" << nPlayer << m_nPlayerCount;
 #endif
+        return false;
+    }
+
+    beginResetModel();
+    //update current player
+    m_nActivePlayer = nPlayer;
+    endResetModel();
+    setInitialRack();
+    return true;
 }
 
-void rackmodel::setLocalPlayer(const int nPlayer)
+bool rackmodel::setLocalPlayer(const int nPlayer)
 {
-    if (nPlayer < m_nPlayerCount) {
-        if (nPlayer != m_nLocalPlayer) {
-            beginResetModel();
-            m_nLocalPlayer = nPlayer;
-            endResetModel();
-        }
+    if (nPlayer < 0 || nPlayer >= m_lPieces.count()) {
+#if defined(Q_OS_LINUX) && defined(QT_DEBUG)
+        qWarning() << "Local player cannot be set" << nPlayer << m_nPlayerCount;
+#endif
+        return false;
     }
-    else
-        qFatal("Local player cannot be set");
+
+    if (nPlayer != m_nLocalPlayer) {
+        beginResetModel();
+        m_nLocalPlayer = nPlayer;
+        endResetModel();
+    }
+    return true;
 }
 
 bool rackmodel::isRackEmpty()
 {
+    if (m_nActivePlayer < 0 || m_nActivePlayer >= m_lPieces.count())
+        return true;
+
     Letter aLetter;
     for (int i = 0; i < m_nRackSize; i++) {
         aLetter = m_lPieces[m_nActivePlayer][i];
@@ -130,6 +160,9 @@ bool rackmodel::isRackEmpty()
 
 int rackmodel::exchangeNumber()
 {
+    if (m_nActivePlayer < 0 || m_nActivePlayer >= m_lPieces.count())
+        return 0;
+
     int result = 0;
     Letter aLetter;
     for (int i = 0; i < m_nRackSize; i++) {
@@ -154,10 +187,10 @@ QHash<int, QByteArray> rackmodel::roleNames() const
 
 QVariant rackmodel::data(const QModelIndex &index, int role) const
 {
-    if ( !index.isValid() || (m_nLocalPlayer > m_nPlayerCount) ) {
-        qFatal("Invalid rackmodel request");
+    if (!index.isValid() || m_nLocalPlayer < 0 || m_nLocalPlayer >= m_lPieces.count() ||
+        index.row() < 0 || index.row() >= m_lPieces[m_nLocalPlayer].count())
         return QVariant();
-    }
+
     const Letter aLetter(m_lPieces[m_nLocalPlayer][index.row()]);
     switch (role) {
       case WhatRole: return replaceLetter.value(aLetter.What, aLetter.What); break;
@@ -180,7 +213,10 @@ int rackmodel::rowCount(const QModelIndex &parent) const
 void rackmodel::setInitialRack()
 {
     m_pInitialRack.clear();
-    for (int i = 0; i < m_nRackSize; i++)
+    if (m_nLocalPlayer < 0 || m_nLocalPlayer >= m_lPieces.count())
+        return;
+
+    for (int i = 0; i < m_lPieces[m_nLocalPlayer].count(); i++)
         m_pInitialRack.append(m_lPieces[m_nLocalPlayer][i]);
 }
 

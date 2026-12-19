@@ -17,7 +17,7 @@ public:
     };
 
     explicit rackmodel(QObject *parent = nullptr);
-    void initialize(const int nPlayerCount, const int nRackSize);
+    bool initialize(const int nPlayerCount, const int nRackSize);
 
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const Q_DECL_OVERRIDE;
     int rowCount(const QModelIndex &parent) const Q_DECL_OVERRIDE;
@@ -29,14 +29,14 @@ public:
     void setInitialRack(QList<Letter> aLetters);
     QList<Letter> getInitialRack() { return m_pInitialRack; }
 
-    void setLetter(const Letter aLetter, const bool bSilent = false, int nPlayer = -1); //make rack item a Letter
-    void placeLetter(const int index, const bool bVisible = true); //make rack item an EmptyLetter; visible to show in UI
-    void toggleExchangeFlag(const int index);
-    void move(const uint fromIndex, const uint toIndex);
+    bool setLetter(const Letter aLetter, const bool bSilent = false, int nPlayer = -1); //make rack item a Letter
+    bool placeLetter(const int index, const bool bVisible = true); //make rack item an EmptyLetter; visible to show in UI
+    bool toggleExchangeFlag(const int index);
+    bool move(const uint fromIndex, const uint toIndex);
     Letter getLetter(const int nRackIndex, int nPlayer = -1) const;
     int rackSize() { return m_nRackSize; }
-    void setActivePlayer(const int nPlayer); // set via gameplay.nextPlayer()
-    void setLocalPlayer(const int nPlayer);
+    bool setActivePlayer(const int nPlayer); // set via gameplay.nextPlayer()
+    bool setLocalPlayer(const int nPlayer);
     bool isLocalIsActive() {return m_nActivePlayer == m_nLocalPlayer; }
     bool isRackEmpty(); //returns true if all rack pieces are empty
     int exchangeNumber(); //returns true if at least one letter is marked for exchange

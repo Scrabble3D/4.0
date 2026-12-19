@@ -2,6 +2,9 @@
 
 #include <QTimeZone>
 
+#include <cmath>
+#include <limits>
+
 void playersTree::playerTree(QObject *parent)
 {
     Q_UNUSED(parent);
@@ -334,11 +337,17 @@ QModelIndex playersTree::playerIndex(QString name)
 // TDateTime: https://wiki.freepascal.org/TDateTime
 QDateTime playersTree::fromTDateTime(const double tDateTime)
 {
-    const double since01Jan1970 = 25569.16666; //TDateTime starts at December 30, 1899
-    const int secPerDay = 24 * 60 * 60;
-    const int time_t = (int) ((tDateTime - since01Jan1970) * secPerDay);
+    const long double since01Jan1970 = 25569.16666L; // TDateTime starts at December 30, 1899
+    const long double secPerDay = 24.0L * 60.0L * 60.0L;
+    const long double seconds = (static_cast<long double>(tDateTime) - since01Jan1970) * secPerDay;
+    if (!std::isfinite(seconds) ||
+        seconds <= static_cast<long double>(std::numeric_limits<qint64>::min()) ||
+        seconds >= static_cast<long double>(std::numeric_limits<qint64>::max()))
+        return QDateTime();
+
+    const qint64 timeSinceEpoch = static_cast<qint64>(seconds);
     const QTimeZone aTimeZone(QTimeZone::LocalTime);
-    return QDateTime::fromSecsSinceEpoch(time_t, aTimeZone);
+    return QDateTime::fromSecsSinceEpoch(timeSinceEpoch, aTimeZone);
 }
 
 QString playersTree::fromTDateTimeF(const double tDateTime)
@@ -367,6 +376,9 @@ const clientInfo playersTree::playerData(QString name)
 const QString playersTree::groupData(QString name)
 {
     int nLocalPlayer = playerIndex(name);
+    if (nLocalPlayer < 0)
+        return QString();
+
     QStringList groupInfo;
     for (int i = 0; i < m_lPlayers.count(); i++)
         if (m_lPlayers.at(i).groupID == m_lPlayers.at(nLocalPlayer).groupID)
@@ -387,11 +399,15 @@ void playersTree::doLogout(QString playerName)
 
 void playersTree::doRefresh(QVariantMap msg)
 {
-    clientInfo aClient;
-    int nPlayer = msg["Count"].toInt(0);
+    const int nPlayer = msg["Count"].toInt(0);
+    if (nPlayer < 0 || nPlayer > msg.count()) {
+        qWarning() << "Invalid player count" << nPlayer;
+        return;
+    }
+
     for (int i = 0; i < nPlayer; i++) {
-        aClient.playerName = msg[QString::number(i) + "_Name"].toString();
-        int nPlayerIndex = playerIndex(aClient.playerName);
+        const QString playerName = msg[QString::number(i) + "_Name"].toString();
+        int nPlayerIndex = playerIndex(playerName);
         if (nPlayerIndex > -1) {
             m_lPlayers[nPlayerIndex].rating = msg[QString::number(i) + "_Rating"].toUInt();
             m_lPlayers[nPlayerIndex].groupID = msg[QString::number(i) + "_Group"].toUInt();
